@@ -1,0 +1,21 @@
+{
+  "annotations": "images\\instances_default.json",
+  "images": "images",
+  "verified_background": true,
+  "out": "runs\\config_smoke",
+  "size": 64,
+  "seed": 42,
+  "val_n": 8,
+  "init": "random",
+  "freeze_epochs": 0,
+  "unfreeze_epochs": 3,
+  "freeze_batch_size": 4,
+  "unfreeze_batch_size": 1,
+  "lr": 0.0001,
+  "workers": 0,
+  "max_train_batches": 1,
+  "patience": 1,
+  "min_delta": 1.0,
+  "scheduler_factor": 0.5,
+  "scheduler_patience": 10
+}

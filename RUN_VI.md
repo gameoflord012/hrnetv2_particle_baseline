@@ -123,3 +123,38 @@ Lượt gốc hoàn tất 150 epoch; tốt nhất epoch 69, foreground mIoU 49,9
 Không cần chạy lại để xem các kết quả này. Project hiện chưa có chương trình dòng lệnh dự đoán ảnh mới từ `best.pt`.
 
 Ảnh preview mới được cắt padding và đưa về kích thước ảnh gốc; không đổi cách tính loss/IoU hoặc mask train. Tự dừng mặc định là 20 epoch unfreeze không có đỉnh mIoU mới.
+
+## 8. Config chung và early stopping
+
+Chỉnh `TRAIN` trong `config.py`, rồi chạy:
+
+```powershell
+.\.venv-gpu\Scripts\python.exe train.py
+```
+
+Các tham số dòng lệnh luôn ghi đè config cho lượt chạy đó. `GPU_CHECK` chứa
+size/threads cho `check_gpu.py`; đường dẫn dữ liệu và learning rate dùng chung
+với `TRAIN`. Đường dẫn tương đối được tính từ thư mục đang chạy lệnh.
+`runs/<ten>/config.json` là bản chụp tham số thực tế, không phải config đầu vào.
+
+Early stopping tự dừng khi chất lượng trên validation không cải thiện đủ lâu:
+
+- `patience: 20`: dừng sau 20 epoch unfreeze liên tiếp không cải thiện đủ.
+- `min_delta: 0.0`: điểm phải tăng mới được tính là cải thiện. Ví dụ `0.001`
+  yêu cầu tăng hơn 0,1 điểm phần trăm mIoU so với mốc cải thiện gần nhất.
+- Chỉ dừng sớm ở unfreeze. Freeze chạy đủ và điểm tốt nhất của freeze làm mốc
+  ban đầu cho unfreeze. Nếu bỏ freeze, epoch unfreeze đầu tiên đặt mốc.
+- Khi cải thiện đủ, bộ đếm về 0. `patience: 0` tắt early stopping.
+- Nếu không dừng sớm, chạy hết `freeze_epochs + unfreeze_epochs`.
+
+Ví dụ với min_delta=0: tốt nhất epoch 60, các epoch 61–80 không vượt điểm đó,
+thì dừng sau validation của epoch 80 (nếu đều ở unfreeze).
+Log có `early_stop_wait=7/20`; `history.csv` cũng lưu bộ đếm này.
+`training_summary.json` ghi lý do dừng, epoch đã chạy và epoch tốt nhất.
+`best.pt` luôn lưu điểm mIoU cao nhất thực tế, ngay cả khi mức tăng nhỏ hơn
+min_delta. Không mặc định lấy model của epoch cuối làm kết quả tốt nhất.
+
+`scheduler_patience` và `scheduler_factor` điều khiển giảm learning rate theo
+validation CE; đây là cơ chế riêng, không phải điều kiện dừng theo mIoU.
+Tham số mới giữ nguyên mặc định cũ: size=640, batch freeze=4/unfreeze=2.
+Với GTX 1050 Ti 4 GB, chỉnh size=320 và cả hai batch size=1 như lệnh ở trên.

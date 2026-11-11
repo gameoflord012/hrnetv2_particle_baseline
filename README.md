@@ -116,3 +116,22 @@ The code uses PIL transformations to make 8 fixed augmentation variants per orig
 - The source paper does not establish instance segmentation or 12-class PES classification.
 - The trainer has ReduceLROnPlateau enabled (implementation choice). Early stopping defaults to `--patience 20`: stop after 20 consecutive unfreeze epochs without a new best validation foreground mIoU. The freeze stage still runs its configured epochs. Use `--patience 0` to disable early stopping and run the full configured schedule.
 - Historical metrics in runs/ are for the previous dataset, not the current COCO annotations.
+
+## Global configuration and stopping
+
+Edit `TRAIN` in `config.py` for all training defaults (data paths, output, image
+size, split seed, batches, epochs, learning rate, workers, scheduler and stopping).
+CLI flags override these values. `GPU_CHECK` defines smoke-check size/threads;
+its data settings and learning rate are shared with TRAIN.
+Boolean flags support both `--verified-background` and `--no-verified-background`.
+The output `config.json` records effective settings; it is not an input file.
+
+Early stopping monitors validation foreground mIoU during unfreeze only, using
+the best freeze score as its initial reference. `patience=20` stops after 20
+consecutive unfreeze epochs without a gain strictly greater than `min_delta`
+(default 0). Gains are measured from the last qualifying reference; smaller
+gains can accumulate. `patience=0` disables stopping. Checkpoint selection always
+saves the actual highest mIoU independently of min_delta.
+The console and history CSV expose `early_stop_wait`; `training_summary.json`
+records completion reason, completed epochs, best epoch and best mIoU.
+The LR scheduler separately monitors validation CE.
