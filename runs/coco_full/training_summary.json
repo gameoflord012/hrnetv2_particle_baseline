@@ -1,0 +1,9 @@
+{
+  "stop_reason": "early_stopping",
+  "epochs_completed": 58,
+  "best_epoch": 53,
+  "best_foreground_miou": 0.5736960143527838,
+  "patience": 5,
+  "min_delta": 0.0,
+  "early_stop_wait": 5
+}

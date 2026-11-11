@@ -19,7 +19,8 @@ class TrainingConfigTests(unittest.TestCase):
     def test_invalid_config(self):
         for flags in (['--patience', '-1'], ['--min-delta', 'nan'],
                       ['--lr', '0'], ['--scheduler-factor', '1'],
-                      ['--init', 'random'], ['--workers', '-1']):
+                      ['--init', 'random'], ['--workers', '-1'], ['--val-percent', '0'],
+                      ['--val-percent', '100'], ['--val-percent', 'nan']):
             with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
                     parse_args(flags)

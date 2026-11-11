@@ -24,5 +24,6 @@ __pycache__/
 # Old distribution archive contains image data and local artifacts.
 /hrnetv2_particle_baseline_share.zip
 
-# Training outputs in runs/ are intentionally tracked, including checkpoints.
+# Keep training results, except checkpoints and generated validation previews.
 /runs/**/*.pt
+/runs/**/validation_previews/

@@ -46,7 +46,7 @@ and converted to int64 after resizing. No mask cache is retained. Workers defaul
 to 0 to limit RAM copies on Windows.
 
 The current JSON contains 113 images: 64 annotated, 49 skipped. The default split
-is 56 train / 8 validation originals; only training is augmented (504 samples).
+is 80% train / 20% validation (51/13 for 64 images; 459 augmented train samples).
 Split files store COCO image IDs and a JSON checksum. Use a new output directory
 for old filename-based splits or changed annotations. Validation must include
 all three foreground classes.
@@ -99,7 +99,7 @@ These are **validation** metrics; do not call the best val checkpoint's score a 
 |---|---|---|
 | Segmentation classes | Binary debris/background | 3 labeled foreground classes + background |
 | Original labeled images | 50 | 64 |
-| Training images | 450 total after 8 aug methods, 360 train / 90 val | Split 56 train/8 val originals; 56×9=504 train examples; 8 val originals |
+| Training images | 450 total after 8 aug methods, 360 train / 90 val | Split 51 train/13 val originals; 51×9=459 train examples; 13 val originals |
 | Input | 480×480 | Square padded 640×640; optional 480×480 |
 | Backbone initialization | Unspecified | Explicit ImageNet pretrained or random |
 | Training | Freeze 50 epochs BS=4 → unfreeze 100 epochs BS=2 | Same plan |
@@ -135,3 +135,8 @@ saves the actual highest mIoU independently of min_delta.
 The console and history CSV expose `early_stop_wait`; `training_summary.json`
 records completion reason, completed epochs, best epoch and best mIoU.
 The LR scheduler separately monitors validation CE.
+
+Set `val_percent` in `config.py` (20.0 = 20% validation, 80% train), or pass
+`--val-percent 20`. Validation count is rounded up with ceil; at least two train
+images are required. A changed percentage requires a new output directory.
+Historical runs retain their saved split when exporting predictions.

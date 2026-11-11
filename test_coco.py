@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -14,7 +15,7 @@ from train import make_split
 
 class CocoTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for i in range(4):
@@ -77,12 +78,12 @@ class CocoTests(unittest.TestCase):
 
     def test_invalid_input_and_stale_split(self):
         source = self.source()
-        train, val = make_split(source, self.root, 42, val_n=1)
+        train, val = make_split(source, self.root, 42, val_percent=20)
         self.assertFalse(set(train) & set(val))
         self.assertEqual(make_split(source, self.root, 99), (train, val))
         self.record['annotations'][0]['segmentation'] = [[1, 1, 4, 1, 4, 4, 1, 4]]
         with self.assertRaisesRegex(ValueError, 'Split does not match'):
-            make_split(self.source(), self.root, 42, val_n=1)
+            make_split(self.source(), self.root, 42, val_percent=20)
         self.record['annotations'][0]['category_id'] = 30
         with self.assertRaisesRegex(ValueError, 'Unsupported category'):
             self.source()
@@ -90,6 +91,23 @@ class CocoTests(unittest.TestCase):
         self.record['annotations'][0]['segmentation'] = []
         with self.assertRaisesRegex(ValueError, 'no segmentation'):
             self.source()
+
+    def test_percentage_split_and_historical_export(self):
+        source = SimpleNamespace(image_ids=list(range(64)), fingerprint='test')
+        train, val = make_split(source, self.root, 42, val_percent=20)
+        self.assertEqual((len(train), len(val)), (51, 13))
+        self.assertFalse(set(train) & set(val))
+        with self.assertRaisesRegex(ValueError, 'different validation percentage'):
+            make_split(source, self.root, 42, val_percent=30)
+        self.assertEqual(make_split(source, self.root, 42, val_percent=None), (train, val))
+        # Existing 56/8 runs remain exportable, but cannot silently become 80/20.
+        old = dict(train=list(range(56)), val=list(range(56, 64)),
+                   seed=42, annotation_sha256='test')
+        (self.root / 'split.json').write_text(json.dumps(old))
+        self.assertEqual(make_split(source, self.root, 42, val_percent=None),
+                         (old['train'], old['val']))
+        with self.assertRaisesRegex(ValueError, 'different validation percentage'):
+            make_split(source, self.root, 42, val_percent=20)
 
 
 if __name__ == '__main__':

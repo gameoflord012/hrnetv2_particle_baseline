@@ -1,5 +1,23 @@
 # Hướng dẫn cài đặt và chạy trên máy mới (Windows PowerShell)
 
+## Xuất ảnh đối chiếu toàn bộ validation
+
+```powershell
+.\.venv-gpu\Scripts\python.exe export_validation.py --run runs/coco_full
+```
+
+Không train lại. Lệnh nạp `best.pt`, cấu hình và đúng split đã lưu, kiểm tra
+checksum annotation rồi xuất vào `runs/coco_full/validation_previews/`:
+
+- `<image_id>_comparison.png`: ảnh gốc | ground truth | prediction, có chú giải màu.
+- `overview.jpg`: ảnh tổng hợp toàn bộ validation.
+- `index.json`: ánh xạ ảnh output với tên ảnh gốc.
+- `checkpoint.json`: epoch và kích thước đầu vào của checkpoint.
+
+Prediction được cắt bỏ letterbox và đưa về kích thước ảnh gốc bằng nearest-neighbor
+để đối chiếu trực quan; chỉ số validation vẫn được tính ở kích thước model.
+Các lần train mới tự xuất toàn bộ ảnh này mỗi khi cập nhật checkpoint tốt nhất.
+
 Giải nén toàn bộ ZIP, mở PowerShell trong thư mục chứa `train.py`.
 Nên đặt project trên ổ còn nhiều dung lượng. Không cần dùng đường dẫn ổ D của máy tác giả.
 
@@ -89,7 +107,7 @@ Kiểm tra cả train và validation, dùng được cho GPU hoặc CPU:
 ```
 
 - Lần đầu cần mạng để tải trọng số ImageNet vào cache. Không cần tải lại gói PyTorch.
-- 56 ảnh train, 8 ảnh validation; seed 42. Chỉ train được tăng cường thành 504 mẫu/epoch.
+- Mặc định 80% train / 20% validation; với 64 ảnh là 51 train, 13 validation, seed 42. Train được tăng cường thành 459 mẫu/epoch.
 - Freeze 50 epoch: khóa backbone, học lớp đầu ra. Unfreeze: học toàn bộ mô hình tối đa 100 epoch.
 - Tự dừng sau 20 epoch unfreeze liên tiếp không có mIoU validation tốt nhất mới. `--patience 0` tắt tự dừng; lượt kết quả đính kèm đã dùng giá trị 0.
 - Mỗi lần thử dùng một `--out` mới để tránh ghi đè kết quả. Script chưa hỗ trợ resume; lệnh này khởi tạo lại từ ImageNet, không tiếp tục từ `best.pt` đính kèm.
@@ -158,3 +176,14 @@ min_delta. Không mặc định lấy model của epoch cuối làm kết quả 
 validation CE; đây là cơ chế riêng, không phải điều kiện dừng theo mIoU.
 Tham số mới giữ nguyên mặc định cũ: size=640, batch freeze=4/unfreeze=2.
 Với GTX 1050 Ti 4 GB, chỉnh size=320 và cả hai batch size=1 như lệnh ở trên.
+
+## Chỉnh tỷ lệ train / validation
+
+Trong `config.py`, đặt `"val_percent": 20.0` cho 20% validation; 80% còn lại
+là train. Có thể ghi đè bằng `--val-percent 20` khi chạy train.
+Số ảnh validation làm tròn lên: 64 × 20% = 12,8 → 13 validation, 51 train.
+Tỷ lệ tính trên ảnh có annotation, trước augmentation. Cần ít nhất hai ảnh train.
+
+Khi đổi tỷ lệ, dùng `--out` mới (ví dụ `runs/coco_80_20`). Code báo lỗi nếu split
+đã lưu dùng tỷ lệ khác, không tự chia lại và làm thay đổi kết quả cũ.
+`export_validation.py` vẫn dùng đúng split đã lưu của các lượt cũ (như 56/8).

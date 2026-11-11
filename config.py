@@ -12,7 +12,7 @@ TRAIN = {
     "out": Path("runs/hrnetw32_baseline"),
     "size": 640,
     "seed": 42,
-    "val_n": 8,
+    "val_percent": 20.0,  # Validation percentage; train uses the remaining 80%.
     "init": "imagenet",  # imagenet or random; random requires freeze_epochs=0.
     "freeze_epochs": 50,
     "unfreeze_epochs": 100,
@@ -47,11 +47,13 @@ def parse_args(argv=None, *, gpu_check=False):
         parser.add_argument("--" + name.replace("_", "-"), **options)
     args = parser.parse_args(argv)
     positive = ("size", "lr", "threads") if gpu_check else (
-        "size", "lr", "val_n", "freeze_batch_size", "unfreeze_batch_size")
+        "size", "lr", "freeze_batch_size", "unfreeze_batch_size")
     for name in positive:
         if not math.isfinite(getattr(args, name)) or getattr(args, name) <= 0:
             parser.error(f"{name} must be positive and finite")
     if not gpu_check:
+        if not 0 < args.val_percent < 100:
+            parser.error("val_percent must be between 0 and 100 (exclusive)")
         for name in ("workers", "freeze_epochs", "unfreeze_epochs", "max_train_batches",
                      "patience", "min_delta", "scheduler_patience", "seed"):
             if not math.isfinite(getattr(args, name)) or getattr(args, name) < 0:

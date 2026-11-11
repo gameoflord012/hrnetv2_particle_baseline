@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import random
 from pathlib import Path
 
@@ -32,7 +33,11 @@ def seed_all(seed):
         torch.cuda.manual_seed_all(seed)
 
 
-def make_split(source, output_dir, seed, val_n=8):
+def make_split(source, output_dir, seed, val_percent=20.0):
+    # None is read-only mode for exporting historical runs, including val_n configs.
+    if val_percent is not None and not 0 < val_percent < 100:
+        raise ValueError("val_percent must be between 0 and 100")
+    val_n = math.ceil(len(source.image_ids) * val_percent / 100) if val_percent is not None else None
     fn = output_dir / "split.json"
     if fn.exists():
         result = json.loads(fn.read_text())
@@ -42,13 +47,20 @@ def make_split(source, output_dir, seed, val_n=8):
                 or len(set(train + val)) != len(train + val)
                 or set(train + val) != set(source.image_ids)):
             raise ValueError("Split does not match this COCO dataset; use a new --out directory")
+        if val_percent is not None and (
+                len(val) != val_n or
+                ("val_percent" in result and result["val_percent"] != val_percent)):
+            raise ValueError("Saved split uses a different validation percentage; use a new --out directory")
         return train, val
+    if val_percent is None:
+        raise FileNotFoundError("Saved validation split is required")
     ids = list(source.image_ids)
     if val_n < 1 or len(ids) < val_n + 2:
         raise ValueError(f"Not enough labeled images for {val_n} validation images")
     np.random.default_rng(seed).shuffle(ids)
     train, val = sorted(ids[val_n:]), sorted(ids[:val_n])
     fn.write_text(json.dumps({"train": train, "val": val, "seed": seed,
+                              "val_percent": val_percent,
                               "annotation_sha256": source.fingerprint}, indent=2))
     return train, val
 
@@ -98,13 +110,15 @@ def validate(model, loader, device):
     return result
 
 
-def save_preview(model, dataset, device, path):
+@torch.no_grad()
+def save_preview(model, dataset, device, path, index=0):
     import PIL.ImageDraw
     if not len(dataset):
         return
     if dataset.augment:
         raise ValueError("Preview requires an unaugmented dataset")
-    x, gt, stem = dataset[0]
+    model.eval()
+    x, gt, stem = dataset[index]
     with torch.no_grad():
         pred = model(x.unsqueeze(0).to(device)).argmax(1)[0].cpu().numpy()
     with Image.open(dataset.img_files[stem]) as source:
@@ -124,13 +138,48 @@ def save_preview(model, dataset, device, path):
         return Image.fromarray(palette[v], "RGB")
     a = original; b = colorize(gt); c = colorize(pred)
     w,h = a.size
-    canvas = Image.new("RGB", (3*w, h+24), "white")
+    canvas = Image.new("RGB", (3*w, h+54), "white")
     for i,im in enumerate((a,b,c)):
-        canvas.paste(im,(i*w,24))
+        canvas.paste(im,(i*w,54))
     d = PIL.ImageDraw.Draw(canvas)
-    for i,t in enumerate((f"Input {stem}","GT (gray=ignore)","Prediction")):
+    for i,t in enumerate((f"Input {stem}: {dataset.img_files[stem].name}","Ground truth", "Prediction")):
         d.text((i*w+8,5),t, fill="black")
+    for i, name in enumerate(("Background", "Brush", "Burr", "Cast", "Ignore")):
+        left = 8 + i * 110
+        d.rectangle((left, 29, left+12, 41), fill=tuple(palette[i]))
+        d.text((left+17, 28), name, fill="black")
     canvas.save(path)
+    return canvas
+
+
+def save_validation_previews(model, dataset, device, output_dir, epoch=None):
+    """Save every validation original at native resolution, plus an overview."""
+    output_dir = Path(output_dir)
+    folder = output_dir / "validation_previews"
+    folder.mkdir(parents=True, exist_ok=True)
+    thumbnails, records = [], []
+    for index, image_id in enumerate(dataset.image_ids):
+        name = f"{image_id:06d}_comparison.png"
+        canvas = save_preview(model, dataset, device, folder / name, index=index)
+        if index == 0:
+            canvas.save(output_dir / "best_preview.png")
+        canvas.thumbnail((960, 380))
+        thumbnails.append(canvas)
+        records.append({"image_id": image_id, "source": str(dataset.img_files[image_id]),
+                        "comparison": name})
+    if thumbnails:
+        overview = Image.new("RGB", (max(im.width for im in thumbnails),
+                                     sum(im.height for im in thumbnails)), "white")
+        top = 0
+        for im in thumbnails:
+            overview.paste(im, (0, top))
+            top += im.height
+        overview.save(folder / "overview.jpg", quality=92)
+    (folder / "index.json").write_text(json.dumps(records, indent=2))
+    (folder / "checkpoint.json").write_text(json.dumps({
+        "checkpoint": "best.pt", "epoch": epoch,
+        "size": dataset.size, "count": len(dataset),
+    }, indent=2))
 
 
 def main():
@@ -141,7 +190,7 @@ def main():
     print("Device:", device)
     source = CocoSource(args.annotations, args.images, args.verified_background)
     print(f"COCO: {len(source.image_ids)} segmented images; skipped {source.skipped} unannotated images")
-    train_ids, val_ids = make_split(source, args.out, args.seed, args.val_n)
+    train_ids, val_ids = make_split(source, args.out, args.seed, args.val_percent)
     print(f"Originals: train={len(train_ids)} | val={len(val_ids)} | validation contains NO augmented samples")
     train_ds = ParticleDataset(source, train_ids, args.size, augment=True)
     val_ds = ParticleDataset(source, val_ids, args.size, augment=False)
@@ -207,7 +256,7 @@ def main():
                     torch.save({"model":model.state_dict(),"epoch":epoch_global,
                                 "scores":scores,"init":args.init,"size":args.size},args.out / "best.pt")
                     (args.out / "best_metrics.json").write_text(json.dumps(scores,indent=2))
-                    save_preview(model,val_ds,device,args.out / "best_preview.png")
+                    save_validation_previews(model, val_ds, device, args.out, epoch=epoch_global)
                 if should_stop:
                     stop_reason = "early_stopping"
                     print(f"Early stopping: {stopper.bad_epochs} unfreeze epochs without a gain > {args.min_delta}; best epoch={best_epoch}, best mIoU={best:.6f}")

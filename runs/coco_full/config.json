@@ -1,0 +1,21 @@
+{
+  "annotations": "images\\instances_default.json",
+  "images": "images",
+  "verified_background": true,
+  "out": "runs\\coco_full",
+  "size": 320,
+  "seed": 42,
+  "val_n": 8,
+  "init": "imagenet",
+  "freeze_epochs": 50,
+  "unfreeze_epochs": 100,
+  "freeze_batch_size": 1,
+  "unfreeze_batch_size": 1,
+  "lr": 0.0001,
+  "workers": 0,
+  "max_train_batches": 0,
+  "patience": 5,
+  "min_delta": 0.0,
+  "scheduler_factor": 0.5,
+  "scheduler_patience": 10
+}
