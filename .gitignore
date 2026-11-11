@@ -1,0 +1,28 @@
+# Local Python environments and generated caches.
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.cache/
+.tmp-install/
+
+# Raw images and prepared datasets. Keep annotation JSON/XML and reports.
+/images/**
+!/images/**/
+!/images/**/*.json
+!/images/**/*.xml
+/data/**
+!/data/**/
+!/data/**/*.json
+!/data/**/*.xml
+/data_audit/**
+!/data_audit/**/
+!/data_audit/**/*.json
+!/data_audit/**/*.xml
+
+# Old distribution archive contains image data and local artifacts.
+/hrnetv2_particle_baseline_share.zip
+
+# Training outputs in runs/ are intentionally tracked, including checkpoints.
+/runs/**/*.pt

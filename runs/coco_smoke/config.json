@@ -1,0 +1,18 @@
+{
+  "annotations": "images\\instances_default.json",
+  "images": "images",
+  "verified_background": true,
+  "out": "runs\\coco_smoke",
+  "size": 320,
+  "seed": 42,
+  "val_n": 8,
+  "init": "random",
+  "freeze_epochs": 0,
+  "unfreeze_epochs": 1,
+  "freeze_batch_size": 4,
+  "unfreeze_batch_size": 1,
+  "lr": 0.0001,
+  "workers": 0,
+  "max_train_batches": 1,
+  "patience": 20
+}
