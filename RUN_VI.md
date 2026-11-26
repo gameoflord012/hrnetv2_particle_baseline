@@ -20,16 +20,27 @@ Các lần train mới tự xuất toàn bộ ảnh này mỗi khi cập nhật 
 
 ## Xuất dự đoán thành cấu trúc FSS
 
+Mặc định script vẫn giữ tính năng cũ: nạp `best.pt`, chạy model rồi xuất mask dự
+đoán:
+
 ```powershell
 .\.venv-gpu\Scripts\python.exe export_fss.py
 ```
 
-Lệnh nạp `best.pt`, chạy dự đoán trên các ảnh có annotation trong COCO và xuất
-vào `runs/hrnetw32_gpu320/fss_export/`. Mặc định script dùng run
+Kết quả nằm ở `runs/hrnetw32_gpu320/fss_export/`. Mặc định script dùng run
 `runs/hrnetw32_gpu320`; do config của run cũ không lưu đường dẫn COCO, script
 dùng mặc định hiện tại trong `config.py` (`images/instances_default.json` và
 `images/`). Có thể override đường dẫn bằng `--annotations PATH` và `--images PATH`,
-hoặc chọn run khác bằng `--run PATH`:
+hoặc chọn run khác bằng `--run PATH`.
+
+Muốn xuất **ảnh và ground-truth masks có sẵn trong COCO**, không chạy model hay
+đọc checkpoint, thêm `--ground-truth`:
+
+```powershell
+.\.venv-gpu\Scripts\python.exe export_fss.py --ground-truth
+```
+
+Kết quả mặc định nằm ở `images/fss_export/`. Cả hai chế độ tạo cấu trúc:
 
 ```text
 fss_export/
@@ -40,10 +51,9 @@ fss_export/
   Cast/
 ```
 
-Mỗi class có ảnh JPG và mask PNG cùng tên; mask trắng là pixel model dự đoán
-thuộc class đó, đen là phần còn lại. Có thể đổi đích bằng `--output PATH`.
-Các mask này là **dự đoán**, không phải ground truth COCO; dùng chúng làm target
-để huấn luyện model khác sẽ dạy model đó các dự đoán của HRNet.
+Mỗi class có ảnh JPG và mask PNG cùng tên. Ở chế độ `--ground-truth`, mask trắng
+là pixel thuộc class theo COCO annotation; ở chế độ mặc định, đó là pixel model
+dự đoán thuộc class. Có thể đổi đích bằng `--output PATH`.
 
 Giải nén toàn bộ ZIP, mở PowerShell trong thư mục chứa `train.py`.
 Nên đặt project trên ổ còn nhiều dung lượng. Không cần dùng đường dẫn ổ D của máy tác giả.
