@@ -12,6 +12,12 @@ class HyperParameters():
         parser.add_argument('--steps', help='Iteration at which learning rate is decayed by gamma', default=[22500, 37500], type=int, nargs='*')
         parser.add_argument('--gamma', help='Gamma used in learning rate decay', default=0.1, type=float)
         parser.add_argument('--weight_decay', help='Weight decay', default=1e-4, type=float)
+        parser.add_argument(
+            '--workers',
+            help='DataLoader worker processes (0 is safest on Windows)',
+            default=0,
+            type=int,
+        )
 
         # same decay applied to discriminator
         parser.add_argument('--load', help='Path to pretrained model if available')

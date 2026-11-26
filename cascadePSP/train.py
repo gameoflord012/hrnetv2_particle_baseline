@@ -1,123 +1,143 @@
+import datetime
+import os
+import time
+
 import numpy as np
 import torch
 import torch.nn as nn
 from torch import optim
 from torch.utils.data import DataLoader
 
+from dataset.fss_refinement_dataset import FSSRefinementDataset
 from models.psp.pspnet import PSPNet
 from models.sobel_op import SobelComputer
-from dataset.fss_refinement_dataset import FSSRefinementDataset
-from util.logger import BoardLogger
-from util.model_saver import ModelSaver
 from util.hyper_para import HyperParameters
+from util.image_saver import vis_prediction
+from util.logger import BoardLogger
 from util.log_integrator import Integrator
 from util.metrics_compute import compute_loss_and_metrics, iou_hooks_to_be_used
-from util.image_saver import vis_prediction
+from util.model_saver import ModelSaver
 
-import time
-import os
-import datetime
 
-torch.backends.cudnn.benchmark = True
-
-# Parse command line arguments
-para = HyperParameters()
-para.parse()
-
-# Logging
-if para['id'].lower() != 'null':
-    long_id = '%s_%s' % (para['id'],datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'))
-else:
-    long_id = None
-run_root = os.path.join('..', 'runs', 'cascadePSP')
-logger = BoardLogger(long_id, run_root=run_root)
-logger.log_string('hyperpara', str(para))
-
-print('CUDA Device count: ', torch.cuda.device_count())
-
-# Construct model
-if not torch.cuda.is_available():
-    raise RuntimeError('CascadePSP training requires CUDA.')
-model = PSPNet(sizes=(1, 2, 3, 6), psp_size=2048, deep_features_size=1024, backend='resnet50')
-model = nn.DataParallel(
-        model.cuda(), device_ids=list(range(min(2, torch.cuda.device_count())))
-    )
-
-if para['load'] is not None:
-    model.load_state_dict(torch.load(para['load']))
-optimizer = optim.Adam(model.parameters(), lr=para['lr'], weight_decay=para['weight_decay'])
-
-train_dataset = FSSRefinementDataset(
-    para['ground_truth'],
-    para['segment'],
-)
-print('Paired COCO FSS training samples:', len(train_dataset))
-print('Ground truth:', para['ground_truth'])
-print('Initial segment:', para['segment'])
-
-# For randomness: https://github.com/pytorch/pytorch/issues/5059
-def worker_init_fn(worker_id): 
+def worker_init_fn(worker_id):
     np.random.seed(np.random.get_state()[1][0] + worker_id)
 
-# Dataloaders, multi-process data loading
-train_loader = DataLoader(train_dataset, para['batch_size'], shuffle=True, num_workers=8,
-                            worker_init_fn=worker_init_fn, drop_last=True, pin_memory=True)
 
-sobel_compute = SobelComputer()
+def main():
+    torch.backends.cudnn.benchmark = True
 
-# Learning rate decay scheduling
-scheduler = optim.lr_scheduler.MultiStepLR(optimizer, para['steps'], para['gamma'])
+    para = HyperParameters()
+    para.parse()
 
-saver = ModelSaver(long_id, run_root=run_root)
-report_interval = 50
-save_im_interval = 800
+    if para["id"].lower() != "null":
+        long_id = "%s_%s" % (
+            para["id"],
+            datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
+        )
+    else:
+        long_id = None
 
-total_epoch = int(para['iterations']/len(train_loader) + 0.5)
-print('Actual training epoch: ', total_epoch)
+    run_root = os.path.join("..", "runs", "cascadePSP")
+    logger = BoardLogger(long_id, run_root=run_root)
+    logger.log_string("hyperpara", str(para))
 
-train_integrator = Integrator(logger)
-train_integrator.add_hook(iou_hooks_to_be_used)
-total_iter = 0
-last_time = 0
-for e in range(total_epoch):
-    np.random.seed() # reset seed
-    epoch_start_time = time.time()
+    device_count = torch.cuda.device_count()
+    print("CUDA Device count: ", device_count)
+    if device_count == 0:
+        raise RuntimeError("CascadePSP training requires CUDA.")
 
-    # Train loop
-    model = model.train()
-    for im, seg, gt in train_loader:
-        im, seg, gt = im.cuda(), seg.cuda(), gt.cuda()
+    model = PSPNet(
+        sizes=(1, 2, 3, 6),
+        psp_size=2048,
+        deep_features_size=1024,
+        backend="resnet50",
+    )
+    model = nn.DataParallel(
+        model.cuda(),
+        device_ids=list(range(min(2, device_count))),
+    )
 
-        total_iter += 1
-        if total_iter % 5000 == 0:
-            saver.save_model(model, total_iter)
+    if para["load"] is not None:
+        model.load_state_dict(torch.load(para["load"]))
+    optimizer = optim.Adam(
+        model.parameters(),
+        lr=para["lr"],
+        weight_decay=para["weight_decay"],
+    )
 
-        images = model(im, seg)
+    train_dataset = FSSRefinementDataset(
+        para["ground_truth"],
+        para["segment"],
+    )
+    print("Paired COCO FSS training samples:", len(train_dataset))
+    print("Ground truth:", para["ground_truth"])
+    print("Initial segment:", para["segment"])
 
-        images['im'] = im
-        images['seg'] = seg
-        images['gt'] = gt
+    workers = para["workers"]
+    train_loader = DataLoader(
+        train_dataset,
+        para["batch_size"],
+        shuffle=True,
+        num_workers=workers,
+        worker_init_fn=worker_init_fn if workers else None,
+        drop_last=True,
+        pin_memory=True,
+    )
 
-        sobel_compute.compute_edges(images)
+    sobel_compute = SobelComputer()
+    scheduler = optim.lr_scheduler.MultiStepLR(
+        optimizer,
+        para["steps"],
+        para["gamma"],
+    )
 
-        loss_and_metrics = compute_loss_and_metrics(images, para)
-        train_integrator.add_dict(loss_and_metrics)
+    saver = ModelSaver(long_id, run_root=run_root)
+    report_interval = 50
+    save_im_interval = 800
 
-        optimizer.zero_grad()
-        (loss_and_metrics['total_loss']).backward()
-        optimizer.step()
+    total_epoch = int(para["iterations"] / len(train_loader) + 0.5)
+    print("Actual training epoch: ", total_epoch)
 
-        if total_iter % report_interval == 0:
-            logger.log_scalar('train/lr', scheduler.get_lr()[0], total_iter)
-            train_integrator.finalize('train', total_iter)
-            train_integrator.reset_except_hooks()
+    train_integrator = Integrator(logger)
+    train_integrator.add_hook(iou_hooks_to_be_used)
+    total_iter = 0
 
-        # Need to put step AFTER get_lr() for correct logging, see issue #22107 in PyTorch
-        scheduler.step()
+    for _ in range(total_epoch):
+        np.random.seed()
+        model = model.train()
+        for im, seg, gt in train_loader:
+            im, seg, gt = im.cuda(), seg.cuda(), gt.cuda()
 
-        if total_iter % save_im_interval == 0:
-            predict_vis = vis_prediction(images)
-            logger.log_cv2('train/predict', predict_vis, total_iter)
+            total_iter += 1
+            if total_iter % 5000 == 0:
+                saver.save_model(model, total_iter)
 
-# Final save!
-saver.save_model(model, total_iter)
+            images = model(im, seg)
+            images["im"] = im
+            images["seg"] = seg
+            images["gt"] = gt
+
+            sobel_compute.compute_edges(images)
+            loss_and_metrics = compute_loss_and_metrics(images, para)
+            train_integrator.add_dict(loss_and_metrics)
+
+            optimizer.zero_grad()
+            loss_and_metrics["total_loss"].backward()
+            optimizer.step()
+
+            if total_iter % report_interval == 0:
+                logger.log_scalar("train/lr", scheduler.get_last_lr()[0], total_iter)
+                train_integrator.finalize("train", total_iter)
+                train_integrator.reset_except_hooks()
+
+            scheduler.step()
+
+            if total_iter % save_im_interval == 0:
+                predict_vis = vis_prediction(images)
+                logger.log_cv2("train/predict", predict_vis, total_iter)
+
+    saver.save_model(model, total_iter)
+
+
+if __name__ == "__main__":
+    main()

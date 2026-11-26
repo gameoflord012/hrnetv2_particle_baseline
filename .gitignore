@@ -30,3 +30,4 @@ __pycache__/
 /runs/**/validation_previews/
 
 fss_export
+log
