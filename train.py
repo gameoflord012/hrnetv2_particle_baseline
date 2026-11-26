@@ -25,6 +25,21 @@ from early_stopping import EarlyStopping
 CLASSES = ["Background", "Brush", "Burr", "Cast"]
 
 
+def restore_prediction(pred, original_size, input_size):
+    """Undo square letterboxing and restore a class mask to original image size."""
+    width, height = original_size
+    scale = min(input_size / width, input_size / height)
+    resized_w = max(1, round(width * scale))
+    resized_h = max(1, round(height * scale))
+    left = (input_size - resized_w) // 2
+    top = (input_size - resized_h) // 2
+    # Crop by image geometry; ignored-label pixels can also be real conflicts.
+    pred = pred[top:top + resized_h, left:left + resized_w].astype(np.uint8)
+    return np.asarray(
+        Image.fromarray(pred).resize((width, height), Image.Resampling.NEAREST)
+    )
+
+
 def seed_all(seed):
     random.seed(seed)
     np.random.seed(seed)
@@ -123,14 +138,7 @@ def save_preview(model, dataset, device, path, index=0):
         pred = model(x.unsqueeze(0).to(device)).argmax(1)[0].cpu().numpy()
     with Image.open(dataset.img_files[stem]) as source:
         original = source.convert("RGB")
-    w, h = original.size
-    size = dataset.size
-    scale = min(size / w, size / h)
-    resized_w, resized_h = max(1, round(w * scale)), max(1, round(h * scale))
-    left, top = (size - resized_w) // 2, (size - resized_h) // 2
-    # Crop by image geometry, not GT values: real conflict pixels also use 255.
-    pred = pred[top:top + resized_h, left:left + resized_w].astype(np.uint8)
-    pred = np.asarray(Image.fromarray(pred).resize((w, h), Image.Resampling.NEAREST))
+    pred = restore_prediction(pred, original.size, dataset.size)
     gt = dataset.source.semantic_mask(stem)
     palette = np.array([[30,30,30],[32,164,122],[221,101,97],[95,124,225],[130,130,130]], dtype=np.uint8)
     def colorize(a):

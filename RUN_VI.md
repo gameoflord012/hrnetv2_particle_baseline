@@ -18,6 +18,33 @@ Prediction được cắt bỏ letterbox và đưa về kích thước ảnh g�
 để đối chiếu trực quan; chỉ số validation vẫn được tính ở kích thước model.
 Các lần train mới tự xuất toàn bộ ảnh này mỗi khi cập nhật checkpoint tốt nhất.
 
+## Xuất dự đoán thành cấu trúc FSS
+
+```powershell
+.\.venv-gpu\Scripts\python.exe export_fss.py
+```
+
+Lệnh nạp `best.pt`, chạy dự đoán trên các ảnh có annotation trong COCO và xuất
+vào `runs/hrnetw32_gpu320/fss_export/`. Mặc định script dùng run
+`runs/hrnetw32_gpu320`; do config của run cũ không lưu đường dẫn COCO, script
+dùng mặc định hiện tại trong `config.py` (`images/instances_default.json` và
+`images/`). Có thể override đường dẫn bằng `--annotations PATH` và `--images PATH`,
+hoặc chọn run khác bằng `--run PATH`:
+
+```text
+fss_export/
+  Brush/
+    <image_id>.jpg
+    <image_id>.png
+  Burr/
+  Cast/
+```
+
+Mỗi class có ảnh JPG và mask PNG cùng tên; mask trắng là pixel model dự đoán
+thuộc class đó, đen là phần còn lại. Có thể đổi đích bằng `--output PATH`.
+Các mask này là **dự đoán**, không phải ground truth COCO; dùng chúng làm target
+để huấn luyện model khác sẽ dạy model đó các dự đoán của HRNet.
+
 Giải nén toàn bộ ZIP, mở PowerShell trong thư mục chứa `train.py`.
 Nên đặt project trên ổ còn nhiều dung lượng. Không cần dùng đường dẫn ổ D của máy tác giả.
 
