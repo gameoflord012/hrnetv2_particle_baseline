@@ -2,7 +2,7 @@
   "annotations": "images\\instances_default.json",
   "images": "images",
   "verified_background": true,
-  "out": "runs\\coco_full",
+  "out": "runs\\validation_previews",
   "size": 320,
   "seed": 42,
   "val_n": 8,

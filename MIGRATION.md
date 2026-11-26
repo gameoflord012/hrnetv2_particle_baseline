@@ -13,7 +13,7 @@ Script dùng thư viện chuẩn Python, không cần cài thêm dependency:
 ```powershell
 python package_project.py
 # Chỉ mang theo model và kết quả của một lượt train:
-python package_project.py --run coco_full
+python package_project.py --run validation_previews
 ```
 
 ZIP và checksum SHA256 được tạo trong `dist/`. Script kiểm tra tính toàn vẹn
@@ -28,7 +28,7 @@ gói liệt kê từng file, kích thước và SHA256. Thư mục `dist/` khôn
 3. Xem kết quả có sẵn trong `runs/`. Để xuất lại ảnh validation của model đã train:
 
 ```powershell
-.\.venv-gpu\Scripts\python.exe export_validation.py --run runs/coco_full
+.\.venv-gpu\Scripts\python.exe export_validation.py --run runs/validation_previews
 ```
 
 Lệnh trên nạp model đóng gói, không tải ImageNet và không train lại. Máy CPU cũng

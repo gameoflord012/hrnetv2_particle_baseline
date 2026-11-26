@@ -12,7 +12,7 @@ from train import make_split, save_validation_previews
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--run', type=Path, default=Path('runs/coco_full'))
+    parser.add_argument('--run', type=Path, default=Path('runs/validation_previews'))
     parser.add_argument('--annotations', type=Path, help='Override relocated COCO JSON path')
     parser.add_argument('--images', type=Path, help='Override relocated image directory')
     args = parser.parse_args()

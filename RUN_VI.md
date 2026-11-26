@@ -3,11 +3,11 @@
 ## Xuất ảnh đối chiếu toàn bộ validation
 
 ```powershell
-.\.venv-gpu\Scripts\python.exe export_validation.py --run runs/coco_full
+.\.venv-gpu\Scripts\python.exe export_validation.py --run runs/validation_previews
 ```
 
 Không train lại. Lệnh nạp `best.pt`, cấu hình và đúng split đã lưu, kiểm tra
-checksum annotation rồi xuất vào `runs/coco_full/validation_previews/`:
+checksum annotation rồi xuất vào `runs/validation_previews/validation_previews/`:
 
 - `<image_id>_comparison.png`: ảnh gốc | ground truth | prediction, có chú giải màu.
 - `overview.jpg`: ảnh tổng hợp toàn bộ validation.
