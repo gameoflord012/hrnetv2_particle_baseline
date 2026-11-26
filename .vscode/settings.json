@@ -1,0 +1,10 @@
+{
+  "files.exclude": {
+    "**/.cache": true,
+    "**/.cache/huggingface": true,
+    "**/.tmp-install": true,
+    "**/.venv": true,
+    "**/.venv-gpu": true,
+    "**/__pycache__": true
+  }
+}

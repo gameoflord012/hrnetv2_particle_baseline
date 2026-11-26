@@ -183,17 +183,25 @@ def save_validation_previews(model, dataset, device, output_dir, epoch=None):
 
 
 def main():
+    # Load training options and prepare a reproducible run directory.
     args = parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     seed_all(args.seed)
+
+    # Use a CUDA GPU when available; otherwise train on the CPU.
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("Device:", device)
+
+    # Load the COCO annotations and split image IDs into training and validation sets.
     source = CocoSource(args.annotations, args.images, args.verified_background)
     print(f"COCO: {len(source.image_ids)} segmented images; skipped {source.skipped} unannotated images")
     train_ids, val_ids = make_split(source, args.out, args.seed, args.val_percent)
     print(f"Originals: train={len(train_ids)} | val={len(val_ids)} | validation contains NO augmented samples")
+
+    # Apply augmentation only to training data; keep validation data unchanged.
     train_ds = ParticleDataset(source, train_ids, args.size, augment=True)
     val_ds = ParticleDataset(source, val_ids, args.size, augment=False)
+
     # Prevent reporting misleading macro-metrics when a foreground class is absent.
     present = set()
     for j in range(len(val_ds)):
@@ -201,13 +209,20 @@ def main():
         present.update(int(v) for v in torch.unique(mask) if int(v) in (1,2,3))
     if present != {1,2,3}:
         raise ValueError(f"Validation set is missing foreground classes {sorted({1,2,3} - present)}. Edit {args.out / 'split.json'} and rerun.")
+
+    # Validate one image at a time without shuffling the validation set.
     val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=args.workers)
+
+    # Build the segmentation model and move it to the selected device.
     model = HRNetW32Seg(4, imagenet_pretrained=args.init=="imagenet").to(device)
+
     # Verify that the full output has the correct shape before training.
     with torch.no_grad():
         logits = model(torch.zeros((1,3,args.size,args.size),device=device))
         assert logits.shape == (1,4,args.size,args.size), logits.shape
     print("Model smoke test passed:",tuple(logits.shape))
+
+    # Save the run configuration and initialize best-score and early-stopping tracking.
     (args.out / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
     best = -float("inf")
     best_epoch = None
@@ -219,6 +234,8 @@ def main():
         writer = csv.writer(f)
         writer.writerow(["epoch","stage","train_ce","val_ce","foreground_miou","foreground_mpa","early_stop_wait"])
         epoch_global = 0
+
+        # Train in two stages: first freeze the encoder, then fine-tune the full model.
         for stage, n_epochs, bs in (("freeze", args.freeze_epochs, args.freeze_batch_size),
                                     ("unfreeze", args.unfreeze_epochs, args.unfreeze_batch_size)):
             model.freeze_encoder(stage == "freeze")
@@ -232,6 +249,8 @@ def main():
                 if stage == "freeze":
                     model.encoder.eval()
                 losses = []
+
+                # Run forward and backward passes for each training batch.
                 for batch_i,(x,y,_) in enumerate(train_loader):
                     if args.max_train_batches and batch_i >= args.max_train_batches:
                         break
@@ -244,12 +263,16 @@ def main():
                     loss.backward()
                     optim.step()
                     losses.append(loss.item())
+
+                # Evaluate the model, update the learning-rate scheduler, and check early stopping.
                 scores = validate(model,val_loader,device)
                 scheduler.step(scores["val_ce"])
                 miou = scores["foreground_miou"]
                 should_stop = stopper.update(miou, stage)
                 writer.writerow([epoch_global,stage,np.mean(losses),scores["val_ce"],miou,scores["foreground_mpa"],stopper.bad_epochs]);f.flush()
                 print(f"epoch={epoch_global:03d} {stage:8s} CE={np.mean(losses):.4f} val_FG_mIoU={miou} early_stop_wait={stopper.bad_epochs}/{args.patience if args.patience else 'disabled'}")
+
+                # Save a checkpoint and validation previews whenever foreground mIoU improves.
                 if miou is not None and miou > best:
                     best = miou
                     best_epoch = epoch_global
@@ -261,6 +284,8 @@ def main():
                     stop_reason = "early_stopping"
                     print(f"Early stopping: {stopper.bad_epochs} unfreeze epochs without a gain > {args.min_delta}; best epoch={best_epoch}, best mIoU={best:.6f}")
                     break
+
+    # Write a compact summary of the completed training run.
     summary = {"stop_reason": stop_reason, "epochs_completed": epoch_global,
                "best_epoch": best_epoch, "best_foreground_miou": best,
                "patience": args.patience, "min_delta": args.min_delta,
