@@ -28,3 +28,5 @@ __pycache__/
 # Keep training results, except checkpoints and generated validation previews.
 /runs/**/*.pt
 /runs/**/validation_previews/
+
+fss_export
