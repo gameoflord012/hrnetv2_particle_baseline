@@ -52,6 +52,7 @@ def main():
         psp_size=2048,
         deep_features_size=1024,
         backend="resnet50",
+        pretrained=False,
     )
     model = nn.DataParallel(
         model.cuda(),
@@ -59,7 +60,13 @@ def main():
     )
 
     if para["load"] is not None:
-        model.load_state_dict(torch.load(para["load"]))
+        print("Loading pretrained weights from:", para["load"])
+        state_dict = torch.load(
+            para["load"],
+            map_location="cpu",
+            weights_only=True,
+        )
+        model.load_state_dict(state_dict)
     optimizer = optim.Adam(
         model.parameters(),
         lr=para["lr"],

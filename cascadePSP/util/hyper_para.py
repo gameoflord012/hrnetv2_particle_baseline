@@ -33,7 +33,12 @@ class HyperParameters():
         )
 
         # same decay applied to discriminator
-        parser.add_argument('--load', help='Path to pretrained model if available')
+        parser.add_argument(
+            '--load',
+            type=Path,
+            default=Path('pretrained/new_model'),
+            help='Path to pretrained model (default: pretrained/new_model)',
+        )
         parser.add_argument(
             '--ground-truth',
             type=Path,

@@ -25,6 +25,10 @@ ground-truth mask, with color augmentation on the image only.
 The default `--workers 0` avoids Windows multiprocessing spawn issues; increase
 it only if needed.
 
+Training loads `pretrained/new_model` by default. Override it with `--load
+<path>` to use another model checkpoint. The model weights are restored, while
+the optimizer and learning-rate schedule start fresh.
+
 Early stopping monitors the same training `iou/new_iou_224` reported by the
 existing loop, checking every 50 iterations. By default it stops after 10
 consecutive report windows without an improvement greater than `--min-delta
