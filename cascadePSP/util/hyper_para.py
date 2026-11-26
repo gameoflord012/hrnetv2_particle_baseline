@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+import math
 from pathlib import Path
 
 class HyperParameters():
@@ -17,6 +18,18 @@ class HyperParameters():
             help='DataLoader worker processes (0 is safest on Windows)',
             default=0,
             type=int,
+        )
+        parser.add_argument(
+            '--patience',
+            help='Training-IoU report windows without improvement before stopping; 0 disables',
+            default=10,
+            type=int,
+        )
+        parser.add_argument(
+            '--min-delta',
+            help='Minimum training IoU gain required to reset early-stopping patience',
+            default=0.001,
+            type=float,
         )
 
         # same decay applied to discriminator
@@ -47,9 +60,14 @@ class HyperParameters():
 
         if unknown_arg_ok:
             args, _ = parser.parse_known_args()
-            self.args = vars(args)
         else:
-            self.args = vars(parser.parse_args())
+            args = parser.parse_args()
+        self.args = vars(args)
+
+        if self.args['patience'] < 0:
+            parser.error('patience must be nonnegative')
+        if not math.isfinite(self.args['min_delta']) or self.args['min_delta'] < 0:
+            parser.error('min-delta must be nonnegative and finite')
 
     def __getitem__(self, key):
         return self.args[key]

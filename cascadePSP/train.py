@@ -13,6 +13,7 @@ from models.psp.pspnet import PSPNet
 from models.sobel_op import SobelComputer
 from util.hyper_para import HyperParameters
 from util.image_saver import vis_prediction
+from util.early_stopping import TrainingIoUEarlyStopping
 from util.logger import BoardLogger
 from util.log_integrator import Integrator
 from util.metrics_compute import compute_loss_and_metrics, iou_hooks_to_be_used
@@ -97,10 +98,17 @@ def main():
 
     total_epoch = int(para["iterations"] / len(train_loader) + 0.5)
     print("Actual training epoch: ", total_epoch)
+    print(
+        "Early stopping: monitor train iou/new_iou_224 every "
+        f"{report_interval} iterations; patience={para['patience']} report windows, "
+        f"min_delta={para['min_delta']}"
+    )
+    early_stopping = TrainingIoUEarlyStopping(para["patience"], para["min_delta"])
 
     train_integrator = Integrator(logger)
     train_integrator.add_hook(iou_hooks_to_be_used)
     total_iter = 0
+    stop_training = False
 
     for _ in range(total_epoch):
         np.random.seed()
@@ -128,6 +136,11 @@ def main():
             if total_iter % report_interval == 0:
                 logger.log_scalar("train/lr", scheduler.get_last_lr()[0], total_iter)
                 train_integrator.finalize("train", total_iter)
+                stop_training = early_stopping.update_from_metrics(
+                    train_integrator.values,
+                    logger,
+                    total_iter,
+                )
                 train_integrator.reset_except_hooks()
 
             scheduler.step()
@@ -135,6 +148,11 @@ def main():
             if total_iter % save_im_interval == 0:
                 predict_vis = vis_prediction(images)
                 logger.log_cv2("train/predict", predict_vis, total_iter)
+
+            if stop_training:
+                break
+        if stop_training:
+            break
 
     saver.save_model(model, total_iter)
 
