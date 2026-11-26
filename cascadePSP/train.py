@@ -2,11 +2,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 from torch import optim
-from torch.utils.data import DataLoader, ConcatDataset
+from torch.utils.data import DataLoader
 
 from models.psp.pspnet import PSPNet
 from models.sobel_op import SobelComputer
-from dataset import OnlineTransformDataset
+from dataset.fss_refinement_dataset import FSSRefinementDataset
 from util.logger import BoardLogger
 from util.model_saver import ModelSaver
 from util.hyper_para import HyperParameters
@@ -26,45 +26,34 @@ para.parse()
 
 # Logging
 if para['id'].lower() != 'null':
-    long_id = '%s_%s' % (para['id'],datetime.datetime.now().strftime('%Y-%m-%d_%H:%M:%S'))
+    long_id = '%s_%s' % (para['id'],datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'))
 else:
     long_id = None
-logger = BoardLogger(long_id)
+run_root = os.path.join('..', 'runs', 'cascadePSP')
+logger = BoardLogger(long_id, run_root=run_root)
 logger.log_string('hyperpara', str(para))
 
 print('CUDA Device count: ', torch.cuda.device_count())
 
 # Construct model
+if not torch.cuda.is_available():
+    raise RuntimeError('CascadePSP training requires CUDA.')
 model = PSPNet(sizes=(1, 2, 3, 6), psp_size=2048, deep_features_size=1024, backend='resnet50')
 model = nn.DataParallel(
-        model.cuda(), device_ids=[0,1]
+        model.cuda(), device_ids=list(range(min(2, torch.cuda.device_count())))
     )
 
 if para['load'] is not None:
     model.load_state_dict(torch.load(para['load']))
 optimizer = optim.Adam(model.parameters(), lr=para['lr'], weight_decay=para['weight_decay'])
 
-
-duts_tr_dir = os.path.join('data', 'DUTS-TR')
-duts_te_dir = os.path.join('data', 'DUTS-TE')
-ecssd_dir = os.path.join('data', 'ecssd')
-msra_dir = os.path.join('data', 'MSRA_10K')
-
-fss_dataset = OnlineTransformDataset(os.path.join('data', 'fss'), method=0, perturb=True)
-duts_tr_dataset = OnlineTransformDataset(duts_tr_dir, method=1, perturb=True)
-duts_te_dataset = OnlineTransformDataset(duts_te_dir, method=1, perturb=True)
-ecssd_dataset = OnlineTransformDataset(ecssd_dir, method=1, perturb=True)
-msra_dataset = OnlineTransformDataset(msra_dir, method=1, perturb=True)
-
-print('FSS dataset size: ', len(fss_dataset))
-print('DUTS-TR dataset size: ', len(duts_tr_dataset))
-print('DUTS-TE dataset size: ', len(duts_te_dataset))
-print('ECSSD dataset size: ', len(ecssd_dataset))
-print('MSRA-10K dataset size: ', len(msra_dataset))
-
-train_dataset = ConcatDataset([fss_dataset, duts_tr_dataset, duts_te_dataset, ecssd_dataset, msra_dataset])
-
-print('Total training size: ', len(train_dataset))
+train_dataset = FSSRefinementDataset(
+    para['ground_truth'],
+    para['segment'],
+)
+print('Paired COCO FSS training samples:', len(train_dataset))
+print('Ground truth:', para['ground_truth'])
+print('Initial segment:', para['segment'])
 
 # For randomness: https://github.com/pytorch/pytorch/issues/5059
 def worker_init_fn(worker_id): 
@@ -79,7 +68,7 @@ sobel_compute = SobelComputer()
 # Learning rate decay scheduling
 scheduler = optim.lr_scheduler.MultiStepLR(optimizer, para['steps'], para['gamma'])
 
-saver = ModelSaver(long_id)
+saver = ModelSaver(long_id, run_root=run_root)
 report_interval = 50
 save_im_interval = 800
 

@@ -2,15 +2,17 @@ import os
 import torch
 
 class ModelSaver:
-    def __init__(self, id):
+    def __init__(self, id, run_root=None):
 
         if id is None:
             self.no_log = True
             print('Saving has been disbaled.')
         else:
             self.no_log = False
-
-            self.save_path = os.path.join('.', 'weights', '%s' % id )
+            if run_root is None:
+                self.save_path = os.path.join('.', 'weights', '%s' % id)
+            else:
+                self.save_path = os.path.join(run_root, id, 'weights')
 
     def save_model(self, model, step):
         if self.no_log:

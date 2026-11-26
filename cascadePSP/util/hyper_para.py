@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+from pathlib import Path
 
 class HyperParameters():
     def parse(self, unknown_arg_ok=False):
@@ -14,6 +15,18 @@ class HyperParameters():
 
         # same decay applied to discriminator
         parser.add_argument('--load', help='Path to pretrained model if available')
+        parser.add_argument(
+            '--ground-truth',
+            type=Path,
+            default=Path('../images/fss_export'),
+            help='Class-wise FSS ground-truth directory',
+        )
+        parser.add_argument(
+            '--segment',
+            type=Path,
+            default=Path('../runs/hrnetw32_gpu320/fss_export'),
+            help='Class-wise FSS initial-segmentation directory',
+        )
 
         parser.add_argument('--ce_weight', help='Weight of CE loss function for each iteration',
             nargs=6, default=[0.0, 1.0, 0.5, 1.0, 1.0, 0.5], type=float)
@@ -37,4 +50,3 @@ class HyperParameters():
 
     def __str__(self):
         return str(self.args)
-

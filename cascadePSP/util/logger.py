@@ -17,7 +17,7 @@ def fix_width_trunc(x):
     return ('{:.9s}'.format('{:0.9f}'.format(x)))
 
 class BoardLogger:
-    def __init__(self, id):
+    def __init__(self, id, run_root=None):
 
         if id is None:
             self.no_log = True
@@ -33,7 +33,10 @@ class BoardLogger:
                 mean=[-0.5/0.5],
                 std=[1/0.5])
 
-            log_path = os.path.join('.', 'log', '%s' % id)
+            if run_root is None:
+                log_path = os.path.join('.', 'log', '%s' % id)
+            else:
+                log_path = os.path.join(run_root, id, 'log')
             self.logger = SummaryWriter(log_path)
 
         # repo = git.Repo(".")

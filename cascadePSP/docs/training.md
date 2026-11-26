@@ -1,62 +1,39 @@
 # Training
 
-### Download the dataset 
+CascadePSP training now uses paired FSS exports from this repository:
 
-We have prepared a script for downloading the training dataset. 
-The script below downloads and merges the following datasets: MSRA-10K, DUT-OMRON, ECSSD, and FSS-1000.
- 
-```
-# From CascadePSP/scripts/
-python download_training_dataset.py
+```text
+images/fss_export/<class>/<image_id>.jpg
+images/fss_export/<class>/<image_id>.png
+runs/hrnetw32_gpu320/fss_export/<class>/<image_id>.png
 ```
 
-Note that the following script will create a dataset folder as follows:
-```
-+ CascadePSP/data/
-  + DUTS-TE/
-     - image_name_01.jpg
-     - image_name_01.png
-     - ...
-  + DUTS-TR/
-     - image_name_01.jpg
-     - image_name_01.png
-     - ...
-  + ecssd/
-     - image_name_01.jpg
-     - image_name_01.png
-     - ...
-  + fss/
-    + class_name/
-         - image_name_01.jpg
-         - image_name_01.png
-     - ...
-  + MSRA_10K/
-     - image_name_01.jpg
-     - image_name_01.png
-     - ...
+The image and target mask come from the COCO ground-truth export. The initial
+segmentation comes from the HRNet prediction export. Class folders and mask
+filenames must match between the two roots; the dataset validates these pairs
+before training.
+
+Run from `CascadePSP/` and provide an experiment ID:
+
+```powershell
+python train.py coco_refinement --ground-truth ..\images\fss_export --segment ..\runs\hrnetw32_gpu320\fss_export
 ```
 
-### Running the training script
+`--ground-truth` and `--segment` default to those paths. The dataset applies the
+same random crop and horizontal flip to the image, initial segmentation and
+ground-truth mask, with color augmentation on the image only.
 
-*NOTE*: Hyperparameters have been adjusted, and code are restructured. The new code yields slightly better performance with faster training time. Both the model used in the paper and the model trained with new code can be downloaded [here](models.md).
+Other hyperparameters remain configurable from the command line; see
+[hyper_para.py](../util/hyper_para.py).
 
-Training can be done with following command with some distinguishable id:
+## Outputs
 
+For an experiment named `coco_refinement`, TensorBoard logs and checkpoints are
+saved under:
+
+```text
+../runs/cascadePSP/coco_refinement_<timestamp>/log/
+../runs/cascadePSP/coco_refinement_<timestamp>/weights/
 ```
-# From CascadePSP/
-python train.py some_unique_id
-```
 
-Note that you can change the hyperparameter by specifying arguments, e.g. to change batch size.
-
-```
-# From CascadePSP/
-python train.py -b 10 some_unique_id
-```
-Please check [hyper_para.py](../util/hyper_para.py) for more options.
-
-### After training
-
-Tensorboard log file will be stored in `CascadePSP/log/some_unique_id_timestamp`
-
-Model will be saved in `CascadePSP/weights/some_unique_id_timestamp`
+Checkpoints are saved every 5,000 iterations and once at the end of training.
