@@ -31,8 +31,8 @@ class IoUEarlyStopping:
             return False
 
         should_stop = self.update(
-            metrics["iou/new_i_224"],
-            metrics["iou/new_u_224"],
+            metrics["intersection"],
+            metrics["union"],
         )
         logger.log_scalar(f"{metric_name}/early_stopping_wait", self.wait, iteration)
         if should_stop:

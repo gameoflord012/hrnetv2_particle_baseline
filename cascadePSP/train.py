@@ -21,6 +21,7 @@ from util.hyper_para import HyperParameters
 from util.image_saver import vis_prediction
 from util.early_stopping import IoUEarlyStopping
 from util.confusion_matrix import save_validation_confusion_matrix
+from util.full_resolution_evaluation import evaluate_full_resolution
 from util.logger import BoardLogger
 from util.log_integrator import Integrator
 from util.metrics_compute import compute_loss_and_metrics, iou_hooks_to_be_used
@@ -42,22 +43,35 @@ def freeze_early_backbone_layers(model):
 
 
 @torch.no_grad()
-def validate(model, loader, para, logger, iteration):
+def validate(model, samples, device, logger, iteration):
     was_training = model.training
     model.eval()
-    integrator = Integrator(logger)
-    integrator.add_hook(iou_hooks_to_be_used)
-    for im, seg, gt in loader:
-        im, seg, gt = im.cuda(), seg.cuda(), gt.cuda()
-        images = model(im, seg)
-        images["seg"] = seg
-        images["gt"] = gt
-        integrator.add_dict(
-            compute_loss_and_metrics(images, para, need_loss=False)
-        )
-    integrator.finalize("val", iteration)
-    model.train(was_training)
-    return integrator.values
+    try:
+        metrics = evaluate_full_resolution(model, samples, device)
+    finally:
+        model.train(was_training)
+
+    original_iou = metrics["original_intersection"] / metrics["original_union"]
+    new_iou = metrics["intersection"] / metrics["union"]
+    logger.log_metrics(
+        "val",
+        "iou/orig_iou_full_resolution",
+        original_iou,
+        iteration,
+    )
+    logger.log_metrics(
+        "val",
+        "iou/new_iou_full_resolution",
+        new_iou,
+        iteration,
+    )
+    logger.log_metrics(
+        "val",
+        "iou/iou_gain_full_resolution",
+        new_iou - original_iou,
+        iteration,
+    )
+    return metrics
 
 
 def main():
@@ -149,15 +163,14 @@ def main():
         sample_ids=train_ids,
         augment=True,
     )
-    val_dataset = FSSRefinementDataset(
-        para["ground_truth"],
-        para["segment"],
-        sample_ids=val_ids,
-        augment=False,
-    )
+    validation_sample_ids = set(val_ids)
+    val_samples = [
+        sample for sample in source_dataset.samples
+        if f"{sample[3]}/{sample[4]}" in validation_sample_ids
+    ]
     print(f"Sample split: train={len(train_ids)} | validation={len(val_ids)}")
     print("Paired FSS samples: train={}, validation={}".format(
-        len(train_dataset), len(val_dataset)
+        len(train_dataset), len(val_samples)
     ))
     print("Saved split:", split_dir / "split.json")
     print("Ground truth:", para["ground_truth"])
@@ -171,13 +184,6 @@ def main():
         num_workers=workers,
         worker_init_fn=worker_init_fn if workers else None,
         drop_last=True,
-        pin_memory=True,
-    )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=1,
-        shuffle=False,
-        num_workers=workers,
         pin_memory=True,
     )
     if not len(train_loader):
@@ -200,7 +206,7 @@ def main():
     total_epoch = int(para["iterations"] / len(train_loader) + 0.5)
     print("Actual training epoch: ", total_epoch)
     print(
-        "Early stopping: monitor validation iou/new_iou_224 every "
+        "Full-resolution validation monitors iou/new_iou_full_resolution every "
         f"{report_interval} iterations; patience={para['patience']} report windows, "
         f"min_delta={para['min_delta']}"
     )
@@ -212,7 +218,7 @@ def main():
     stop_training = False
     best_val_iou = -float("inf")
     best_val_iteration = None
-    best_state_dict = None
+    best_confusion_matrix = None
 
     for _ in range(total_epoch):
         np.random.seed()
@@ -244,20 +250,16 @@ def main():
                 train_integrator.finalize("train", total_iter)
                 val_metrics = validate(
                     model,
-                    val_loader,
-                    para,
+                    val_samples,
+                    next(model.parameters()).device,
                     logger,
                     total_iter,
                 )
-                val_iou = val_metrics["iou/new_iou_224"]
+                val_iou = val_metrics["intersection"] / val_metrics["union"]
                 if val_iou > best_val_iou:
                     best_val_iou = val_iou
                     best_val_iteration = total_iter
-                    if saver.no_log:
-                        best_state_dict = {
-                            key: value.detach().cpu().clone()
-                            for key, value in model.state_dict().items()
-                        }
+                    best_confusion_matrix = val_metrics["confusion_matrix"].copy()
                     saver.save_model(model, "best")
                 stop_training = early_stopping.update_from_metrics(
                     val_metrics,
@@ -279,15 +281,16 @@ def main():
             break
 
     saver.save_model(model, total_iter)
+    if best_confusion_matrix is None:
+        raise RuntimeError("Training completed without a full-resolution validation pass")
     save_validation_confusion_matrix(
-        model,
-        val_loader,
-        val_dataset,
+        best_confusion_matrix,
         split_dir,
         best_val_iteration,
         best_val_iou,
+        val_image_ids,
+        len(val_samples),
         checkpoint_path=None if saver.no_log else Path(saver.save_path) / "model_best",
-        best_state_dict=best_state_dict,
     )
 
 

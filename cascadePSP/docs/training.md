@@ -33,16 +33,17 @@ With the current 64 filenames, this gives 51 training images and 13 validation
 images (153 and 39 paired samples, respectively). Since the COCO export uses
 the same image IDs as HRNet, the same seed, percentage and ordered ID list
 produce the same selected validation IDs.
-Validation uses a deterministic center crop and no color or geometry
-augmentation.
+Training uses random 224x224 crops. Validation uses the original image
+dimensions with no augmentation; CascadePSP inputs each full image directly
+for each foreground class.
 
 Training loads `pretrained/new_model` by default. Override it with `--load
 <path>` to use another model checkpoint. The model weights are restored, while
 the optimizer and learning-rate schedule start fresh.
 
-Validation IoU and early stopping monitor `iou/new_iou_224`, checking every 50
-training iterations. By default training stops after 10
-consecutive report windows without an improvement greater than `--min-delta
+Full-resolution validation runs every 50 training iterations. Early stopping
+monitors full-resolution binary IoU and, by default, stops after 10 consecutive
+validation report windows without an improvement greater than `--min-delta
 0.001`. Set `--patience 0` to disable early stopping. The best validation model
 is saved as `weights/model_best`; the final model is also saved separately.
 
@@ -64,8 +65,8 @@ saved under:
 ```
 
 Checkpoints are saved every 5,000 iterations and once at the end of training.
-After training, the best validation checkpoint is evaluated on the saved
-validation split and `confusion_matrix.json` is written in the run directory.
+The confusion matrix saved after training uses full-resolution predictions from
+the best validation check.
 The 4-class matrix uses rows for ground truth and columns for predictions in
 `Background, Brush, Burr, Cast` order. Independent foreground masks are combined
 by choosing the highest class probability when it exceeds 0.5; otherwise the
