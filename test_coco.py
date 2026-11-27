@@ -10,6 +10,7 @@ from PIL import Image
 from pycocotools import mask as mask_utils
 
 from data import CocoSource, ParticleDataset
+from split_utils import make_split as make_id_split
 from train import make_split
 
 
@@ -108,6 +109,29 @@ class CocoTests(unittest.TestCase):
                          (old['train'], old['val']))
         with self.assertRaisesRegex(ValueError, 'different validation percentage'):
             make_split(source, self.root, 42, val_percent=20)
+
+    def test_generic_split_supports_string_ids_and_fingerprint(self):
+        ids = [f'image-{i:03d}' for i in range(10)]
+        train, val = make_id_split(
+            ids,
+            self.root,
+            seed=42,
+            val_percent=20,
+            source_fingerprint='dataset-v1',
+        )
+        self.assertEqual((len(train), len(val)), (8, 2))
+        saved = json.loads((self.root / 'split.json').read_text())
+        self.assertEqual(saved['source_fingerprint'], 'dataset-v1')
+        self.assertEqual(
+            make_id_split(
+                ids,
+                self.root,
+                seed=999,
+                val_percent=None,
+                source_fingerprint='dataset-v1',
+            ),
+            (train, val),
+        )
 
 
 if __name__ == '__main__':

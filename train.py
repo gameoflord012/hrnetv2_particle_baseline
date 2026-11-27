@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import csv
 import json
-import math
 import random
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from data import CocoSource, ParticleDataset
 from model import HRNetW32Seg
 from config import parse_args
 from early_stopping import EarlyStopping
+from split_utils import make_split as make_id_split
 
 CLASSES = ["Background", "Brush", "Burr", "Cast"]
 
@@ -49,35 +49,14 @@ def seed_all(seed):
 
 
 def make_split(source, output_dir, seed, val_percent=20.0):
-    # None is read-only mode for exporting historical runs, including val_n configs.
-    if val_percent is not None and not 0 < val_percent < 100:
-        raise ValueError("val_percent must be between 0 and 100")
-    val_n = math.ceil(len(source.image_ids) * val_percent / 100) if val_percent is not None else None
-    fn = output_dir / "split.json"
-    if fn.exists():
-        result = json.loads(fn.read_text())
-        train, val = result["train"], result["val"]
-        if (result.get("annotation_sha256") != source.fingerprint
-                or not train or not val or set(train) & set(val)
-                or len(set(train + val)) != len(train + val)
-                or set(train + val) != set(source.image_ids)):
-            raise ValueError("Split does not match this COCO dataset; use a new --out directory")
-        if val_percent is not None and (
-                len(val) != val_n or
-                ("val_percent" in result and result["val_percent"] != val_percent)):
-            raise ValueError("Saved split uses a different validation percentage; use a new --out directory")
-        return train, val
-    if val_percent is None:
-        raise FileNotFoundError("Saved validation split is required")
-    ids = list(source.image_ids)
-    if val_n < 1 or len(ids) < val_n + 2:
-        raise ValueError(f"Not enough labeled images for {val_n} validation images")
-    np.random.default_rng(seed).shuffle(ids)
-    train, val = sorted(ids[val_n:]), sorted(ids[:val_n])
-    fn.write_text(json.dumps({"train": train, "val": val, "seed": seed,
-                              "val_percent": val_percent,
-                              "annotation_sha256": source.fingerprint}, indent=2))
-    return train, val
+    return make_id_split(
+        source.image_ids,
+        output_dir,
+        seed,
+        val_percent,
+        source_fingerprint=source.fingerprint,
+        fingerprint_key="annotation_sha256",
+    )
 
 
 def accumulate_confmat(cm, logits, target):

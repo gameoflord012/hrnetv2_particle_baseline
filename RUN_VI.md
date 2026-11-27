@@ -224,3 +224,5 @@ Tỷ lệ tính trên ảnh có annotation, trước augmentation. Cần ít nh�
 Khi đổi tỷ lệ, dùng `--out` mới (ví dụ `runs/coco_80_20`). Code báo lỗi nếu split
 đã lưu dùng tỷ lệ khác, không tự chia lại và làm thay đổi kết quả cũ.
 `export_validation.py` vẫn dùng đúng split đã lưu của các lượt cũ (như 56/8).
+Logic chia ID và lưu/đọc `split.json` nằm trong `split_utils.py`, dùng được lại
+với ID chuỗi như tên ảnh của các dataset khác.
