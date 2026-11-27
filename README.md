@@ -2,7 +2,7 @@
 
 # HRNetv2-W32 particle semantic segmentation — Xi et al. (2024) paper-guided adaptation
 
-> NOT the original authors' code, and NOT an exact reproduction. The original paper does not identify the pretraining checkpoint. This starter explicitly chooses ImageNet-pretrained `timm` HRNet-W32 (or random), retains the HRNetv2-W32 architecture, cross-entropy, Adam, 8 augmentation operations, freeze (50 epochs, batch 4), then unfreeze (100 epochs, batch 2).
+> NOT the original authors' code, and NOT an exact reproduction. The original paper does not identify the pretraining checkpoint. This starter uses ImageNet-pretrained `timm` HRNet-W32, retains the HRNetv2-W32 architecture, cross-entropy, Adam, 8 augmentation operations, and trains the segmentation head for 50 epochs with the encoder frozen.
 
 **Paper**: Xi, Zhang & Li (2024), *Small data-driven semantic segmentation of wear debris in ferrography images*, *Measurement Science and Technology*, DOI https://doi.org/10.1088/1361-6501/ad317f
 
@@ -54,21 +54,15 @@ all three foreground classes.
 ## 4. Smoke test, then full training
 
 ```bash
-# Quick sanity check (two training epochs total)
-python train.py --annotations images/instances_default.json --images images --verified-background --out runs/smoke --size 480 --freeze-epochs 1 --unfreeze-epochs 1 --max-train-batches 2
+# Quick sanity check (one training epoch)
+python train.py --annotations images/instances_default.json --images images --verified-background --out runs/smoke --size 480 --epochs 1 --max-train-batches 2
 
 # Main baseline: preserve source geometry using square letterbox padding.
-python train.py --annotations images/instances_default.json --images images --verified-background --out runs/hrnetw32_imagenet --size 640 --init imagenet \
-  --freeze-epochs 50 --unfreeze-epochs 100 --freeze-batch-size 4 --unfreeze-batch-size 2
-
-# Initialization ablation, same split and training (copy split to keep it identical):
-mkdir -p runs/hrnetw32_random
-cp runs/hrnetw32_imagenet/split.json runs/hrnetw32_random/split.json
-python train.py --annotations images/instances_default.json --images images --verified-background --out runs/hrnetw32_random --size 640 --init random \
-  --freeze-epochs 0 --unfreeze-epochs 150
+python train.py --annotations images/instances_default.json --images images --verified-background --out runs/hrnetw32_imagenet --size 640 \
+  --epochs 50 --batch-size 4
 ```
 
-For a cleaner pretrained-vs-scratch ablation, also run ImageNet initialization with `--freeze-epochs 0 --unfreeze-epochs 150` so both models receive the same full-fine-tuning schedule.
+The encoder stays frozen throughout training; only the segmentation head is optimized.
 
 If CUDA OOM occurs, lower batch sizes first. On a GPU with ~16GB VRAM, 640×640 W32 training memory usage still needs a smoke test; no guarantee.
 
@@ -101,8 +95,8 @@ These are **validation** metrics; do not call the best val checkpoint's score a 
 | Original labeled images | 50 | 64 |
 | Training images | 450 total after 8 aug methods, 360 train / 90 val | Split 51 train/13 val originals; 51×9=459 train examples; 13 val originals |
 | Input | 480×480 | Square padded 640×640; optional 480×480 |
-| Backbone initialization | Unspecified | Explicit ImageNet pretrained or random |
-| Training | Freeze 50 epochs BS=4 → unfreeze 100 epochs BS=2 | Same plan |
+| Backbone initialization | Unspecified | ImageNet pretrained |
+| Training | Not specified here | Freeze encoder for 50 epochs, train the segmentation head |
 | Optimizer/loss | Adam/cross-entropy | Adam/cross-entropy |
 | Hyperparameters not clearly specified | LR, pretrain source | LR=1e-4 proposed |
 
@@ -111,30 +105,26 @@ The code uses PIL transformations to make 8 fixed augmentation variants per orig
 ## 7. Caveats
 
 - The paper's reported 91.47% mIoU and 96.48% mPA average **two classes** (background + debris). Here we average only three foreground classes for the primary summary; do not compare them directly.
-- ImageNet weights are downloaded once; initialize with `--init random` if download is impossible (then do not use freeze stage as a faithful TL baseline).
+- ImageNet weights are downloaded once and are required because the encoder remains frozen.
 - Label ambiguity, incomplete GT, and frequent border-touching components can dominate results.
 - The source paper does not establish instance segmentation or 12-class PES classification.
-- The trainer has ReduceLROnPlateau enabled (implementation choice). Early stopping defaults to `--patience 20`: stop after 20 consecutive unfreeze epochs without a new best validation foreground mIoU. The freeze stage still runs its configured epochs. Use `--patience 0` to disable early stopping and run the full configured schedule.
+- The trainer has ReduceLROnPlateau enabled (implementation choice). Early stopping monitors validation foreground mIoU during freeze; set `--patience 0` to disable it.
 - Historical metrics in runs/ are for the previous dataset, not the current COCO annotations.
 
 ## Global configuration and stopping
 
 Edit `TRAIN` in `config.py` for all training defaults (data paths, output, image
-size, split seed, batches, epochs, learning rate, workers, scheduler and stopping).
+size, split seed, batch size, epochs, learning rate, workers and scheduler).
 CLI flags override these values. `GPU_CHECK` defines smoke-check size/threads;
 its data settings and learning rate are shared with TRAIN.
 Boolean flags support both `--verified-background` and `--no-verified-background`.
 The output `config.json` records effective settings; it is not an input file.
 
-Early stopping monitors validation foreground mIoU during unfreeze only, using
-the best freeze score as its initial reference. `patience=20` stops after 20
-consecutive unfreeze epochs without a gain strictly greater than `min_delta`
-(default 0). Gains are measured from the last qualifying reference; smaller
-gains can accumulate. `patience=0` disables stopping. Checkpoint selection always
-saves the actual highest mIoU independently of min_delta.
-The console and history CSV expose `early_stop_wait`; `training_summary.json`
-records completion reason, completed epochs, best epoch and best mIoU.
-The LR scheduler separately monitors validation CE.
+The encoder remains frozen; the segmentation head trains from ImageNet-pretrained
+HRNet features. Early stopping uses validation foreground mIoU (`patience=5`,
+`min_delta=0.0` by default); the LR scheduler separately monitors validation CE.
+Checkpoint selection saves the epoch with the highest foreground mIoU, and
+`training_summary.json` records completed epochs and the best score.
 
 Set `val_percent` in `config.py` (20.0 = 20% validation, 80% train), or pass
 `--val-percent 20`. Validation count is rounded up with ceil; at least two train

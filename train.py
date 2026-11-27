@@ -201,7 +201,7 @@ def main():
     val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=args.workers)
 
     # Build the segmentation model and move it to the selected device.
-    model = HRNetW32Seg(4, imagenet_pretrained=args.init=="imagenet").to(device)
+    model = HRNetW32Seg(4).to(device)
 
     # Verify that the full output has the correct shape before training.
     with torch.no_grad():
@@ -209,68 +209,62 @@ def main():
         assert logits.shape == (1,4,args.size,args.size), logits.shape
     print("Model smoke test passed:",tuple(logits.shape))
 
-    # Save the run configuration and initialize best-score and early-stopping tracking.
+    # Save the run configuration and initialize best-score tracking.
     (args.out / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
     best = -float("inf")
     best_epoch = None
     stop_reason = "max_epochs"
     stopper = EarlyStopping(args.patience, args.min_delta)
-    print(f"Early stopping: patience={args.patience}, min_delta={args.min_delta}, stage=unfreeze (0 patience = disabled)")
+    print(f"Early stopping: patience={args.patience}, min_delta={args.min_delta}, stage=freeze (0 patience = disabled)")
     history_path = args.out / "history.csv"
     with history_path.open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["epoch","stage","train_ce","val_ce","foreground_miou","foreground_mpa","early_stop_wait"])
-        epoch_global = 0
+        model.freeze_encoder(True)
+        optim = torch.optim.Adam([w for w in model.parameters() if w.requires_grad],lr=args.lr)
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optim, mode="min", factor=args.scheduler_factor, patience=args.scheduler_patience)
+        train_loader = DataLoader(train_ds,batch_size=args.batch_size,shuffle=True,
+                                  num_workers=args.workers,drop_last=False)
 
-        # Train in two stages: first freeze the encoder, then fine-tune the full model.
-        for stage, n_epochs, bs in (("freeze", args.freeze_epochs, args.freeze_batch_size),
-                                    ("unfreeze", args.unfreeze_epochs, args.unfreeze_batch_size)):
-            model.freeze_encoder(stage == "freeze")
-            optim = torch.optim.Adam([w for w in model.parameters() if w.requires_grad],lr=args.lr)
-            scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optim, mode="min", factor=args.scheduler_factor, patience=args.scheduler_patience)
-            train_loader = DataLoader(train_ds,batch_size=bs,shuffle=True,
-                                      num_workers=args.workers,drop_last=False)
-            for _ in range(n_epochs):
-                epoch_global += 1
-                model.train()
-                if stage == "freeze":
-                    model.encoder.eval()
-                losses = []
+        for epoch_global in range(1, args.epochs + 1):
+            model.train()
+            model.encoder.eval()
+            losses = []
 
-                # Run forward and backward passes for each training batch.
-                for batch_i,(x,y,_) in enumerate(train_loader):
-                    if args.max_train_batches and batch_i >= args.max_train_batches:
-                        break
-                    x,y = x.to(device),y.to(device)
-                    optim.zero_grad(set_to_none=True)
-                    logits = model(x)
-                    loss = F.cross_entropy(logits,y,ignore_index=255)
-                    if not torch.isfinite(loss):
-                        raise ValueError("Nonfinite loss; check that training masks contain valid labeled pixels")
-                    loss.backward()
-                    optim.step()
-                    losses.append(loss.item())
-
-                # Evaluate the model, update the learning-rate scheduler, and check early stopping.
-                scores = validate(model,val_loader,device)
-                scheduler.step(scores["val_ce"])
-                miou = scores["foreground_miou"]
-                should_stop = stopper.update(miou, stage)
-                writer.writerow([epoch_global,stage,np.mean(losses),scores["val_ce"],miou,scores["foreground_mpa"],stopper.bad_epochs]);f.flush()
-                print(f"epoch={epoch_global:03d} {stage:8s} CE={np.mean(losses):.4f} val_FG_mIoU={miou} early_stop_wait={stopper.bad_epochs}/{args.patience if args.patience else 'disabled'}")
-
-                # Save a checkpoint and validation previews whenever foreground mIoU improves.
-                if miou is not None and miou > best:
-                    best = miou
-                    best_epoch = epoch_global
-                    torch.save({"model":model.state_dict(),"epoch":epoch_global,
-                                "scores":scores,"init":args.init,"size":args.size},args.out / "best.pt")
-                    (args.out / "best_metrics.json").write_text(json.dumps(scores,indent=2))
-                    save_validation_previews(model, val_ds, device, args.out, epoch=epoch_global)
-                if should_stop:
-                    stop_reason = "early_stopping"
-                    print(f"Early stopping: {stopper.bad_epochs} unfreeze epochs without a gain > {args.min_delta}; best epoch={best_epoch}, best mIoU={best:.6f}")
+            # Run forward and backward passes for each training batch.
+            for batch_i,(x,y,_) in enumerate(train_loader):
+                if args.max_train_batches and batch_i >= args.max_train_batches:
                     break
+                x,y = x.to(device),y.to(device)
+                optim.zero_grad(set_to_none=True)
+                logits = model(x)
+                loss = F.cross_entropy(logits,y,ignore_index=255)
+                if not torch.isfinite(loss):
+                    raise ValueError("Nonfinite loss; check that training masks contain valid labeled pixels")
+                loss.backward()
+                optim.step()
+                losses.append(loss.item())
+
+            # Evaluate the model and update the learning-rate scheduler.
+            scores = validate(model,val_loader,device)
+            scheduler.step(scores["val_ce"])
+            miou = scores["foreground_miou"]
+            should_stop = stopper.update(miou)
+            writer.writerow([epoch_global,"freeze",np.mean(losses),scores["val_ce"],miou,scores["foreground_mpa"],stopper.bad_epochs]);f.flush()
+            print(f"epoch={epoch_global:03d} freeze CE={np.mean(losses):.4f} val_FG_mIoU={miou} early_stop_wait={stopper.bad_epochs}/{args.patience if args.patience else 'disabled'}")
+
+            # Save a checkpoint and validation previews whenever foreground mIoU improves.
+            if miou is not None and miou > best:
+                best = miou
+                best_epoch = epoch_global
+                torch.save({"model":model.state_dict(),"epoch":epoch_global,
+                            "scores":scores,"init":"imagenet","size":args.size},args.out / "best.pt")
+                (args.out / "best_metrics.json").write_text(json.dumps(scores,indent=2))
+                save_validation_previews(model, val_ds, device, args.out, epoch=epoch_global)
+            if should_stop:
+                stop_reason = "early_stopping"
+                print(f"Early stopping: {stopper.bad_epochs} freeze epochs without a gain > {args.min_delta}; best epoch={best_epoch}, best mIoU={best:.6f}")
+                break
 
     # Write a compact summary of the completed training run.
     summary = {"stop_reason": stop_reason, "epochs_completed": epoch_global,

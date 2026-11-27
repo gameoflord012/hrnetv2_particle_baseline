@@ -132,7 +132,7 @@ Kiểm tra một bước GPU (không tải ImageNet, không lưu checkpoint):
 Kiểm tra cả train và validation, dùng được cho GPU hoặc CPU:
 
 ```powershell
-.\.venv-gpu\Scripts\python.exe -u train.py --annotations images/instances_default.json --images images --verified-background --out runs/smoke_friend --size 320 --init random --freeze-epochs 0 --unfreeze-epochs 1 --unfreeze-batch-size 1 --max-train-batches 1 --workers 0
+.\.venv-gpu\Scripts\python.exe -u train.py --annotations images/instances_default.json --images images --verified-background --out runs/smoke_friend --size 320 --epochs 1 --batch-size 1 --max-train-batches 1 --workers 0
 ```
 
 Đây chỉ là kiểm tra luồng chạy, không phải kết quả chất lượng.
@@ -140,13 +140,13 @@ Kiểm tra cả train và validation, dùng được cho GPU hoặc CPU:
 ## 5. Huấn luyện mới
 
 ```powershell
-.\.venv-gpu\Scripts\python.exe -u train.py --annotations images/instances_default.json --images images --verified-background --out runs/hrnetw32_friend --size 320 --init imagenet --freeze-epochs 50 --unfreeze-epochs 100 --freeze-batch-size 1 --unfreeze-batch-size 1 --patience 20 --workers 0 2>&1 | Tee-Object -FilePath train_friend.log
+.\.venv-gpu\Scripts\python.exe -u train.py --annotations images/instances_default.json --images images --verified-background --out runs/hrnetw32_friend --size 320 --epochs 50 --batch-size 1 --workers 0 2>&1 | Tee-Object -FilePath train_friend.log
 ```
 
 - Lần đầu cần mạng để tải trọng số ImageNet vào cache. Không cần tải lại gói PyTorch.
 - Mặc định 80% train / 20% validation; với 64 ảnh là 51 train, 13 validation, seed 42. Train được tăng cường thành 459 mẫu/epoch.
-- Freeze 50 epoch: khóa backbone, học lớp đầu ra. Unfreeze: học toàn bộ mô hình tối đa 100 epoch.
-- Tự dừng sau 20 epoch unfreeze liên tiếp không có mIoU validation tốt nhất mới. `--patience 0` tắt tự dừng; lượt kết quả đính kèm đã dùng giá trị 0.
+- Chỉ chạy phase freeze 50 epoch: khóa encoder, chỉ học lớp phân đoạn. Encoder không được unfreeze.
+- Early stopping theo validation foreground mIoU sau 5 epoch freeze không có điểm tốt hơn; đặt `--patience 0` để tắt.
 - Mỗi lần thử dùng một `--out` mới để tránh ghi đè kết quả. Script chưa hỗ trợ resume; lệnh này khởi tạo lại từ ImageNet, không tiếp tục từ `best.pt` đính kèm.
 - Cấu hình 320, batch 1 đã chạy trên GTX 1050 Ti 4 GB. Nếu thiếu bộ nhớ, thử size 256 hoặc đóng ứng dụng dùng GPU.
 - Lệnh chạy trong cửa sổ hiện tại: giữ cửa sổ mở và tránh cho máy Sleep. Ctrl+C tại cửa sổ train sẽ dừng train.
@@ -174,12 +174,12 @@ CE càng thấp càng tốt; foreground mIoU càng cao càng tốt, trung bình 
 ## 7. Kết quả có sẵn
 
 Mở [báo cáo đầy đủ](runs/hrnetw32_gpu320/REPORT_VI.md).
-Lượt gốc hoàn tất 150 epoch; tốt nhất epoch 69, foreground mIoU 49,95%; epoch cuối 47,45%.
-Không cần chạy lại để xem các kết quả này. Project hiện chưa có chương trình dòng lệnh dự đoán ảnh mới từ `best.pt`.
+Lượt lưu sẵn là kết quả lịch sử của lịch cũ 150 epoch (freeze rồi unfreeze); tốt nhất epoch 69, foreground mIoU 49,95%; epoch cuối 47,45%.
+Code hiện tại chỉ chạy freeze, không tái tạo lịch cũ. Project chưa có chương trình dòng lệnh dự đoán ảnh mới từ `best.pt`.
 
-Ảnh preview mới được cắt padding và đưa về kích thước ảnh gốc; không đổi cách tính loss/IoU hoặc mask train. Tự dừng mặc định là 20 epoch unfreeze không có đỉnh mIoU mới.
+Ảnh preview mới được cắt padding và đưa về kích thước ảnh gốc; không đổi cách tính loss/IoU hoặc mask train.
 
-## 8. Config chung và early stopping
+## 8. Config chung và scheduler
 
 Chỉnh `TRAIN` trong `config.py`, rồi chạy:
 
@@ -192,27 +192,14 @@ size/threads cho `check_gpu.py`; đường dẫn dữ liệu và learning rate d
 với `TRAIN`. Đường dẫn tương đối được tính từ thư mục đang chạy lệnh.
 `runs/<ten>/config.json` là bản chụp tham số thực tế, không phải config đầu vào.
 
-Early stopping tự dừng khi chất lượng trên validation không cải thiện đủ lâu:
-
-- `patience: 20`: dừng sau 20 epoch unfreeze liên tiếp không cải thiện đủ.
-- `min_delta: 0.0`: điểm phải tăng mới được tính là cải thiện. Ví dụ `0.001`
-  yêu cầu tăng hơn 0,1 điểm phần trăm mIoU so với mốc cải thiện gần nhất.
-- Chỉ dừng sớm ở unfreeze. Freeze chạy đủ và điểm tốt nhất của freeze làm mốc
-  ban đầu cho unfreeze. Nếu bỏ freeze, epoch unfreeze đầu tiên đặt mốc.
-- Khi cải thiện đủ, bộ đếm về 0. `patience: 0` tắt early stopping.
-- Nếu không dừng sớm, chạy hết `freeze_epochs + unfreeze_epochs`.
-
-Ví dụ với min_delta=0: tốt nhất epoch 60, các epoch 61–80 không vượt điểm đó,
-thì dừng sau validation của epoch 80 (nếu đều ở unfreeze).
-Log có `early_stop_wait=7/20`; `history.csv` cũng lưu bộ đếm này.
-`training_summary.json` ghi lý do dừng, epoch đã chạy và epoch tốt nhất.
-`best.pt` luôn lưu điểm mIoU cao nhất thực tế, ngay cả khi mức tăng nhỏ hơn
-min_delta. Không mặc định lấy model của epoch cuối làm kết quả tốt nhất.
+HRNet được khởi tạo bằng ImageNet weights; encoder giữ freeze suốt lượt train,
+chỉ segmentation head được cập nhật. Early stopping theo dõi validation
+foreground mIoU; đặt `patience: 0` để chạy đủ `epochs`. `best.pt` lưu
+checkpoint có foreground mIoU validation cao nhất.
 
 `scheduler_patience` và `scheduler_factor` điều khiển giảm learning rate theo
-validation CE; đây là cơ chế riêng, không phải điều kiện dừng theo mIoU.
-Tham số mới giữ nguyên mặc định cũ: size=640, batch freeze=4/unfreeze=2.
-Với GTX 1050 Ti 4 GB, chỉnh size=320 và cả hai batch size=1 như lệnh ở trên.
+validation CE. Mặc định size=640, batch size=4. Với GTX 1050 Ti 4 GB, dùng
+size=320 và batch size=1 như lệnh ở trên.
 
 ## Chỉnh tỷ lệ train / validation
 
