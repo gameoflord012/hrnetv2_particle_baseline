@@ -64,3 +64,9 @@ saved under:
 ```
 
 Checkpoints are saved every 5,000 iterations and once at the end of training.
+After training, the best validation checkpoint is evaluated on the saved
+validation split and `confusion_matrix.json` is written in the run directory.
+The 4-class matrix uses rows for ground truth and columns for predictions in
+`Background, Brush, Burr, Cast` order. Independent foreground masks are combined
+by choosing the highest class probability when it exceeds 0.5; otherwise the
+pixel is assigned to Background. Row-normalized percentages are included too.

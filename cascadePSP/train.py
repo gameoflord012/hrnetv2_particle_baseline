@@ -20,6 +20,7 @@ from models.sobel_op import SobelComputer
 from util.hyper_para import HyperParameters
 from util.image_saver import vis_prediction
 from util.early_stopping import IoUEarlyStopping
+from util.confusion_matrix import save_validation_confusion_matrix
 from util.logger import BoardLogger
 from util.log_integrator import Integrator
 from util.metrics_compute import compute_loss_and_metrics, iou_hooks_to_be_used
@@ -210,6 +211,8 @@ def main():
     total_iter = 0
     stop_training = False
     best_val_iou = -float("inf")
+    best_val_iteration = None
+    best_state_dict = None
 
     for _ in range(total_epoch):
         np.random.seed()
@@ -249,6 +252,12 @@ def main():
                 val_iou = val_metrics["iou/new_iou_224"]
                 if val_iou > best_val_iou:
                     best_val_iou = val_iou
+                    best_val_iteration = total_iter
+                    if saver.no_log:
+                        best_state_dict = {
+                            key: value.detach().cpu().clone()
+                            for key, value in model.state_dict().items()
+                        }
                     saver.save_model(model, "best")
                 stop_training = early_stopping.update_from_metrics(
                     val_metrics,
@@ -270,6 +279,16 @@ def main():
             break
 
     saver.save_model(model, total_iter)
+    save_validation_confusion_matrix(
+        model,
+        val_loader,
+        val_dataset,
+        split_dir,
+        best_val_iteration,
+        best_val_iou,
+        checkpoint_path=None if saver.no_log else Path(saver.save_path) / "model_best",
+        best_state_dict=best_state_dict,
+    )
 
 
 if __name__ == "__main__":
