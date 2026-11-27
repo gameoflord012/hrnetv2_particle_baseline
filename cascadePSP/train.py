@@ -117,12 +117,30 @@ def main():
         para["ground_truth"],
         para["segment"],
     )
-    train_ids, val_ids = make_split(
-        source_dataset.sample_ids,
+    image_ids = sorted({
+        sample_id.split("/", 1)[1] for sample_id in source_dataset.sample_ids
+    })
+    train_image_ids, val_image_ids = make_split(
+        image_ids,
         split_dir,
         para["seed"],
         para["split_percent"],
         source_fingerprint=source_dataset.fingerprint,
+    )
+    train_image_id_set = set(train_image_ids)
+    val_image_id_set = set(val_image_ids)
+    train_ids = [
+        sample_id for sample_id in source_dataset.sample_ids
+        if sample_id.split("/", 1)[1] in train_image_id_set
+    ]
+    val_ids = [
+        sample_id for sample_id in source_dataset.sample_ids
+        if sample_id.split("/", 1)[1] in val_image_id_set
+    ]
+    print(
+        f"Random filename split: train={len(train_image_ids)} | "
+        f"validation={len(val_image_ids)} images "
+        f"({para['split_percent']}%, seed={para['seed']})"
     )
     train_dataset = FSSRefinementDataset(
         para["ground_truth"],
@@ -136,10 +154,7 @@ def main():
         sample_ids=val_ids,
         augment=False,
     )
-    print(
-        f"Sample split: train={len(train_ids)} | validation={len(val_ids)} "
-        f"({para['split_percent']}% validation, seed={para['seed']})"
-    )
+    print(f"Sample split: train={len(train_ids)} | validation={len(val_ids)}")
     print("Paired FSS samples: train={}, validation={}".format(
         len(train_dataset), len(val_dataset)
     ))

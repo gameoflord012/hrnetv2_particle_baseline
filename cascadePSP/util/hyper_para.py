@@ -21,13 +21,13 @@ class HyperParameters():
         )
         parser.add_argument(
             '--seed',
-            help='Random seed used to create the persisted sample-level split',
+            help='Random seed used to split unique image filenames',
             default=42,
             type=int,
         )
         parser.add_argument(
             '--split-percent',
-            help='Percentage of paired class/image samples reserved for validation',
+            help='Percentage of unique image filenames reserved for validation',
             default=20.0,
             type=float,
         )

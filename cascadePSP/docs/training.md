@@ -25,12 +25,14 @@ ground-truth mask, with color augmentation on the image only.
 The default `--workers 0` avoids Windows multiprocessing spawn issues; increase
 it only if needed.
 
-By default, 20% of the paired class/image samples are randomly reserved for
-validation (`--split-percent 20 --seed 42`). The split is sample-level, so
-different class samples may land in different sets. It is saved in the run
-directory as `split.json` and reused when that run directory is reused.
-With the current 192 pairs, this gives 153 training samples and 39 validation
-samples.
+By default, 20% of the unique image filenames are randomly reserved for
+validation (`--split-percent 20 --seed 42`). All class pairs sharing a filename
+are assigned to the same set. The split is saved in the run directory as
+`split.json` and reused when that run directory is reused.
+With the current 64 filenames, this gives 51 training images and 13 validation
+images (153 and 39 paired samples, respectively). Since the COCO export uses
+the same image IDs as HRNet, the same seed, percentage and ordered ID list
+produce the same selected validation IDs.
 Validation uses a deterministic center crop and no color or geometry
 augmentation.
 
