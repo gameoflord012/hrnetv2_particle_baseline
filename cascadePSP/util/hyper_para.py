@@ -20,14 +20,26 @@ class HyperParameters():
             type=int,
         )
         parser.add_argument(
+            '--seed',
+            help='Random seed used to create the persisted sample-level split',
+            default=42,
+            type=int,
+        )
+        parser.add_argument(
+            '--split-percent',
+            help='Percentage of paired class/image samples reserved for validation',
+            default=20.0,
+            type=float,
+        )
+        parser.add_argument(
             '--patience',
-            help='Training-IoU report windows without improvement before stopping; 0 disables',
+            help='Validation-IoU report windows without improvement before stopping; 0 disables',
             default=10,
             type=int,
         )
         parser.add_argument(
             '--min-delta',
-            help='Minimum training IoU gain required to reset early-stopping patience',
+            help='Minimum validation IoU gain required to reset early-stopping patience',
             default=0.001,
             type=float,
         )
@@ -69,6 +81,10 @@ class HyperParameters():
             args = parser.parse_args()
         self.args = vars(args)
 
+        if self.args['seed'] < 0:
+            parser.error('seed must be nonnegative')
+        if not math.isfinite(self.args['split_percent']) or not 0 < self.args['split_percent'] < 100:
+            parser.error('split-percent must be between 0 and 100')
         if self.args['patience'] < 0:
             parser.error('patience must be nonnegative')
         if not math.isfinite(self.args['min_delta']) or self.args['min_delta'] < 0:

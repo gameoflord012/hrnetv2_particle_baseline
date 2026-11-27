@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -12,9 +13,10 @@ from dataset.reseed import reseed
 class FSSRefinementDataset(Dataset):
     """Pair class-wise COCO ground truth with HRNet masks using matching filenames."""
 
-    def __init__(self, ground_truth_root, segment_root):
+    def __init__(self, ground_truth_root, segment_root, sample_ids=None, augment=True):
         self.ground_truth_root = Path(ground_truth_root)
         self.segment_root = Path(segment_root)
+        self.augment = augment
 
         if not self.ground_truth_root.is_dir():
             raise FileNotFoundError(f"Ground-truth FSS directory not found: {self.ground_truth_root}")
@@ -54,13 +56,36 @@ class FSSRefinementDataset(Dataset):
                 for stem in sorted(gt_masks)
             )
 
-        self.geometry_transform = transforms.Compose([
-            transforms.RandomCrop((224, 224), pad_if_needed=True),
-            transforms.RandomHorizontalFlip(),
-        ])
-        self.im_transform = transforms.Compose([
-            transforms.ColorJitter(0.2, 0.05, 0.05, 0),
-            transforms.RandomGrayscale(),
+        self.fingerprint = self._compute_fingerprint()
+
+        available_ids = {
+            f"{sample[3]}/{sample[4]}" for sample in self.samples
+        }
+        requested_ids = None if sample_ids is None else list(sample_ids)
+        selected_ids = available_ids if requested_ids is None else set(requested_ids)
+        if not selected_ids or not selected_ids.issubset(available_ids):
+            raise ValueError("Selected sample IDs must be a nonempty dataset subset")
+        if requested_ids is not None and len(selected_ids) != len(requested_ids):
+            raise ValueError("Selected sample IDs must be unique")
+        self.sample_ids = sorted(selected_ids)
+        self.samples = [
+            sample for sample in self.samples
+            if f"{sample[3]}/{sample[4]}" in selected_ids
+        ]
+
+        if augment:
+            self.geometry_transform = transforms.Compose([
+                transforms.RandomCrop((224, 224), pad_if_needed=True),
+                transforms.RandomHorizontalFlip(),
+            ])
+            image_transforms = [
+                transforms.ColorJitter(0.2, 0.05, 0.05, 0),
+                transforms.RandomGrayscale(),
+            ]
+        else:
+            self.geometry_transform = transforms.CenterCrop((224, 224))
+            image_transforms = []
+        self.im_transform = transforms.Compose(image_transforms + [
             transforms.ToTensor(),
             transforms.Normalize(
                 mean=[0.485, 0.456, 0.406],
@@ -72,6 +97,17 @@ class FSSRefinementDataset(Dataset):
             transforms.ToTensor(),
             transforms.Normalize(mean=[0.5], std=[0.5]),
         ])
+
+    def _compute_fingerprint(self):
+        fingerprint = hashlib.sha256()
+        for image_path, segment_path, gt_path, class_name, stem in self.samples:
+            fingerprint.update(f"{class_name}\0{stem}\0".encode())
+            for path in (image_path, segment_path, gt_path):
+                stat = path.stat()
+                fingerprint.update(
+                    f"{path.name}\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode()
+                )
+        return fingerprint.hexdigest()
 
     def __len__(self):
         return len(self.samples)
@@ -90,13 +126,18 @@ class FSSRefinementDataset(Dataset):
                 f"Image/ground-truth/segment dimensions differ for {image_path.stem}"
             )
 
-        seed = int(np.random.randint(2147483647))
-        reseed(seed)
-        image = self.geometry_transform(image)
-        reseed(seed)
-        segment = self.geometry_transform(segment)
-        reseed(seed)
-        gt = self.geometry_transform(gt)
+        if self.augment:
+            seed = int(np.random.randint(2147483647))
+            reseed(seed)
+            image = self.geometry_transform(image)
+            reseed(seed)
+            segment = self.geometry_transform(segment)
+            reseed(seed)
+            gt = self.geometry_transform(gt)
+        else:
+            image = self.geometry_transform(image)
+            segment = self.geometry_transform(segment)
+            gt = self.geometry_transform(gt)
 
         image = self.im_transform(image)
         segment = self.seg_transform(segment)

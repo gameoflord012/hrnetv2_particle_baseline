@@ -16,7 +16,7 @@ before training.
 Run from `CascadePSP/` and provide an experiment ID:
 
 ```powershell
-python train.py coco_refinement --ground-truth ..\images\fss_export --segment ..\runs\hrnetw32_gpu320\fss_export
+python train.py coco_refinement --seed 42 --split-percent 20 --ground-truth ..\images\fss_export --segment ..\runs\hrnetw32_gpu320\fss_export
 ```
 
 `--ground-truth` and `--segment` default to those paths. The dataset applies the
@@ -25,15 +25,24 @@ ground-truth mask, with color augmentation on the image only.
 The default `--workers 0` avoids Windows multiprocessing spawn issues; increase
 it only if needed.
 
+By default, 20% of the paired class/image samples are randomly reserved for
+validation (`--split-percent 20 --seed 42`). The split is sample-level, so
+different class samples may land in different sets. It is saved in the run
+directory as `split.json` and reused when that run directory is reused.
+With the current 192 pairs, this gives 153 training samples and 39 validation
+samples.
+Validation uses a deterministic center crop and no color or geometry
+augmentation.
+
 Training loads `pretrained/new_model` by default. Override it with `--load
 <path>` to use another model checkpoint. The model weights are restored, while
 the optimizer and learning-rate schedule start fresh.
 
-Early stopping monitors the same training `iou/new_iou_224` reported by the
-existing loop, checking every 50 iterations. By default it stops after 10
+Validation IoU and early stopping monitor `iou/new_iou_224`, checking every 50
+training iterations. By default training stops after 10
 consecutive report windows without an improvement greater than `--min-delta
-0.001`. Set `--patience 0` to disable it. This is training IoU, not validation
-IoU, because this flow does not hold out a validation split.
+0.001`. Set `--patience 0` to disable early stopping. The best validation model
+is saved as `weights/model_best`; the final model is also saved separately.
 
 Other hyperparameters remain configurable from the command line; see
 [hyper_para.py](../util/hyper_para.py).

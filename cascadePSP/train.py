@@ -1,6 +1,8 @@
 import datetime
 import os
+import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -8,20 +10,44 @@ import torch.nn as nn
 from torch import optim
 from torch.utils.data import DataLoader
 
+repository_root = str(Path(__file__).resolve().parents[1])
+if repository_root not in sys.path:
+    sys.path.append(repository_root)
+
 from dataset.fss_refinement_dataset import FSSRefinementDataset
 from models.psp.pspnet import PSPNet
 from models.sobel_op import SobelComputer
 from util.hyper_para import HyperParameters
 from util.image_saver import vis_prediction
-from util.early_stopping import TrainingIoUEarlyStopping
+from util.early_stopping import IoUEarlyStopping
 from util.logger import BoardLogger
 from util.log_integrator import Integrator
 from util.metrics_compute import compute_loss_and_metrics, iou_hooks_to_be_used
 from util.model_saver import ModelSaver
+from split_utils import make_split
 
 
 def worker_init_fn(worker_id):
     np.random.seed(np.random.get_state()[1][0] + worker_id)
+
+
+@torch.no_grad()
+def validate(model, loader, para, logger, iteration):
+    was_training = model.training
+    model.eval()
+    integrator = Integrator(logger)
+    integrator.add_hook(iou_hooks_to_be_used)
+    for im, seg, gt in loader:
+        im, seg, gt = im.cuda(), seg.cuda(), gt.cuda()
+        images = model(im, seg)
+        images["seg"] = seg
+        images["gt"] = gt
+        integrator.add_dict(
+            compute_loss_and_metrics(images, para, need_loss=False)
+        )
+    integrator.finalize("val", iteration)
+    model.train(was_training)
+    return integrator.values
 
 
 def main():
@@ -30,17 +56,17 @@ def main():
     para = HyperParameters()
     para.parse()
 
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     if para["id"].lower() != "null":
-        long_id = "%s_%s" % (
-            para["id"],
-            datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
-        )
+        long_id = f"{para['id']}_{timestamp}"
     else:
         long_id = None
 
     run_root = os.path.join("..", "runs", "cascadePSP")
     logger = BoardLogger(long_id, run_root=run_root)
     logger.log_string("hyperpara", str(para))
+    split_dir = Path(run_root) / (long_id or f"unlogged_{timestamp}")
+    split_dir.mkdir(parents=True, exist_ok=True)
 
     device_count = torch.cuda.device_count()
     print("CUDA Device count: ", device_count)
@@ -73,11 +99,37 @@ def main():
         weight_decay=para["weight_decay"],
     )
 
-    train_dataset = FSSRefinementDataset(
+    source_dataset = FSSRefinementDataset(
         para["ground_truth"],
         para["segment"],
     )
-    print("Paired COCO FSS training samples:", len(train_dataset))
+    train_ids, val_ids = make_split(
+        source_dataset.sample_ids,
+        split_dir,
+        para["seed"],
+        para["split_percent"],
+        source_fingerprint=source_dataset.fingerprint,
+    )
+    train_dataset = FSSRefinementDataset(
+        para["ground_truth"],
+        para["segment"],
+        sample_ids=train_ids,
+        augment=True,
+    )
+    val_dataset = FSSRefinementDataset(
+        para["ground_truth"],
+        para["segment"],
+        sample_ids=val_ids,
+        augment=False,
+    )
+    print(
+        f"Sample split: train={len(train_ids)} | validation={len(val_ids)} "
+        f"({para['split_percent']}% validation, seed={para['seed']})"
+    )
+    print("Paired FSS samples: train={}, validation={}".format(
+        len(train_dataset), len(val_dataset)
+    ))
+    print("Saved split:", split_dir / "split.json")
     print("Ground truth:", para["ground_truth"])
     print("Initial segment:", para["segment"])
 
@@ -91,6 +143,18 @@ def main():
         drop_last=True,
         pin_memory=True,
     )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=1,
+        shuffle=False,
+        num_workers=workers,
+        pin_memory=True,
+    )
+    if not len(train_loader):
+        raise ValueError(
+            "Training split has fewer samples than the batch size; "
+            "reduce --batch_size or --split-percent"
+        )
 
     sobel_compute = SobelComputer()
     scheduler = optim.lr_scheduler.MultiStepLR(
@@ -106,16 +170,17 @@ def main():
     total_epoch = int(para["iterations"] / len(train_loader) + 0.5)
     print("Actual training epoch: ", total_epoch)
     print(
-        "Early stopping: monitor train iou/new_iou_224 every "
+        "Early stopping: monitor validation iou/new_iou_224 every "
         f"{report_interval} iterations; patience={para['patience']} report windows, "
         f"min_delta={para['min_delta']}"
     )
-    early_stopping = TrainingIoUEarlyStopping(para["patience"], para["min_delta"])
+    early_stopping = IoUEarlyStopping(para["patience"], para["min_delta"])
 
     train_integrator = Integrator(logger)
     train_integrator.add_hook(iou_hooks_to_be_used)
     total_iter = 0
     stop_training = False
+    best_val_iou = -float("inf")
 
     for _ in range(total_epoch):
         np.random.seed()
@@ -143,10 +208,22 @@ def main():
             if total_iter % report_interval == 0:
                 logger.log_scalar("train/lr", scheduler.get_last_lr()[0], total_iter)
                 train_integrator.finalize("train", total_iter)
-                stop_training = early_stopping.update_from_metrics(
-                    train_integrator.values,
+                val_metrics = validate(
+                    model,
+                    val_loader,
+                    para,
                     logger,
                     total_iter,
+                )
+                val_iou = val_metrics["iou/new_iou_224"]
+                if val_iou > best_val_iou:
+                    best_val_iou = val_iou
+                    saver.save_model(model, "best")
+                stop_training = early_stopping.update_from_metrics(
+                    val_metrics,
+                    logger,
+                    total_iter,
+                    metric_name="val",
                 )
                 train_integrator.reset_except_hooks()
 
