@@ -44,6 +44,10 @@ consecutive report windows without an improvement greater than `--min-delta
 0.001`. Set `--patience 0` to disable early stopping. The best validation model
 is saved as `weights/model_best`; the final model is also saved separately.
 
+Fine-tuning keeps `feats.conv1`, `layer3`, `layer4`, PSP, refinement and output
+heads trainable. It freezes `feats.bn1`, `layer1` and `layer2`; their batch
+normalization layers stay in evaluation mode during training.
+
 Other hyperparameters remain configurable from the command line; see
 [hyper_para.py](../util/hyper_para.py).
 

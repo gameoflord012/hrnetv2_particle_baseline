@@ -31,6 +31,15 @@ def worker_init_fn(worker_id):
     np.random.seed(np.random.get_state()[1][0] + worker_id)
 
 
+def freeze_early_backbone_layers(model):
+    backbone = model.module.feats
+    frozen_modules = (backbone.bn1, backbone.layer1, backbone.layer2)
+    for module in frozen_modules:
+        for parameter in module.parameters():
+            parameter.requires_grad = False
+    return frozen_modules
+
+
 @torch.no_grad()
 def validate(model, loader, para, logger, iteration):
     was_training = model.training
@@ -93,8 +102,13 @@ def main():
             weights_only=True,
         )
         model.load_state_dict(state_dict)
+    frozen_modules = freeze_early_backbone_layers(model)
+    print(
+        "Frozen backbone modules: feats.bn1, feats.layer1, feats.layer2; "
+        "feats.conv1 remains trainable."
+    )
     optimizer = optim.Adam(
-        model.parameters(),
+        (parameter for parameter in model.parameters() if parameter.requires_grad),
         lr=para["lr"],
         weight_decay=para["weight_decay"],
     )
@@ -185,6 +199,8 @@ def main():
     for _ in range(total_epoch):
         np.random.seed()
         model = model.train()
+        for module in frozen_modules:
+            module.eval()
         for im, seg, gt in train_loader:
             im, seg, gt = im.cuda(), seg.cuda(), gt.cuda()
 
