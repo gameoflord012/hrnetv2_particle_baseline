@@ -8,7 +8,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 import torch
-import torch.nn.functional as F
 
 from data import (
     BACKGROUND_VALUE,
@@ -61,21 +60,6 @@ def summarize(cm):
         "mpa": mean_defined(pa),
         "confusion_matrix": cm.int().tolist(),
     }
-
-
-@torch.no_grad()
-def validate(model, loader, device):
-    model.eval()
-    cm = torch.zeros((NUM_CLASSES, NUM_CLASSES), dtype=torch.int64)
-    losses = []
-    for x, y, _ in loader:
-        x, y = x.to(device), y.to(device)
-        logits = model(x)
-        losses.append(float(F.cross_entropy(logits, y, ignore_index=IGNORE_INDEX)))
-        accumulate_confmat(cm, logits, y)
-    result = summarize(cm)
-    result["val_ce"] = float(np.mean(losses))
-    return result
 
 
 def prediction_to_binary_mask(pred) -> np.ndarray:
