@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from config import TRAIN, parse_args
-from early_stopping import EarlyStopping
+from train.early_stopping import EarlyStopping
 
 
 class TrainingConfigTests(unittest.TestCase):

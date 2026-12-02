@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import csv
 import json
+from pathlib import Path
 import random
+import sys
 
 import numpy as np
 from PIL import Image
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from data import (
     BACKGROUND_VALUE,
@@ -24,11 +30,11 @@ from data import (
     PARTICLE_VALUE,
     ParticleDataset,
 )
-from model import HRNetW32Seg
 from config import parse_args
-from early_stopping import EarlyStopping
-from metrics import accumulate_confmat, save_validation_previews, summarize
-from split_utils import make_split as make_id_split
+from preview.metrics import accumulate_confmat, save_validation_previews, summarize
+from train.early_stopping import EarlyStopping
+from train.model import HRNetW32Seg
+from train.split_utils import make_split as make_id_split
 
 CLASSES = ["Background", "Particle"]
 CLASS_VALUES = [BACKGROUND_VALUE, PARTICLE_VALUE]

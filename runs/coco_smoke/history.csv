@@ -1,2 +1,0 @@
-epoch,stage,train_ce,val_ce,foreground_miou,foreground_mpa
-1,unfreeze,1.6115524768829346,755.9761657714844,0.005919615861740415,0.06026989386735821

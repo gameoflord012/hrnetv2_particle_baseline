@@ -12,7 +12,7 @@ TRAIN = {
     "size": 640,
     "seed": 42,
     "val_percent": 20.0,  # Validation percentage; train uses the remaining 80%.
-    "epochs": 50,
+    "epochs": 100,
     "batch_size": 4,
     "lr": 1e-4,
     "workers": 0,

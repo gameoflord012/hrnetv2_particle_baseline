@@ -17,9 +17,9 @@ from data import (
     PARTICLE_VALUE,
     ParticleDataset,
 )
-from metrics import accumulate_confmat, prediction_to_binary_mask, summarize
-from split_utils import make_split as make_id_split
-from train import CLASSES, CLASS_VALUES, make_split
+from preview.metrics import accumulate_confmat, prediction_to_binary_mask, summarize
+from train.split_utils import make_split as make_id_split
+from train.train import CLASSES, CLASS_VALUES, make_split
 
 
 class BinaryMaskTests(unittest.TestCase):

@@ -3,7 +3,7 @@
 ## Xuất ảnh đối chiếu toàn bộ validation
 
 ```powershell
-.\.venv-gpu\Scripts\python.exe metrics.py --run runs/validation_previews
+.\.venv-gpu\Scripts\python.exe preview/metrics.py --run runs/validation_previews
 ```
 
 Không train lại. Lệnh nạp `best.pt`, cấu hình và đúng split đã lưu, kiểm tra
@@ -173,6 +173,6 @@ Tỷ lệ tính trên ảnh có annotation, trước augmentation. Cần ít nh�
 
 Khi đổi tỷ lệ, dùng `--out` mới (ví dụ `runs/coco_80_20`). Code báo lỗi nếu split
 đã lưu dùng tỷ lệ khác, không tự chia lại và làm thay đổi kết quả cũ.
-`metrics.py` vẫn dùng đúng split đã lưu của các lượt cũ.
+`preview/metrics.py` vẫn dùng đúng split đã lưu của các lượt cũ.
 Logic chia ID và lưu/đọc `split.json` nằm trong `split_utils.py`, dùng được lại
 với ID chuỗi như tên ảnh của các dataset khác.

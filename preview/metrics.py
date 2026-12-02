@@ -4,10 +4,15 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
 import torch
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from data import (
     BACKGROUND_VALUE,
@@ -18,8 +23,8 @@ from data import (
     PARTICLE_VALUE,
     ParticleDataset,
 )
-from model import HRNetW32Seg
-from split_utils import make_split as make_id_split
+from train.model import HRNetW32Seg
+from train.split_utils import make_split as make_id_split
 
 CLASS_VALUES = (BACKGROUND_VALUE, PARTICLE_VALUE)
 
@@ -69,7 +74,7 @@ def prediction_to_binary_mask(pred) -> np.ndarray:
 
 @torch.no_grad()
 def save_preview(model, dataset, device, path, index=0, mask_path=None):
-    from train import restore_prediction
+    from train.train import restore_prediction
     if not len(dataset):
         return
     if dataset.augment:

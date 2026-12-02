@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 import torch
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 CASCADE_ROOT = ROOT / "cascadePSP"
 sys.path.insert(0, str(CASCADE_ROOT))
 

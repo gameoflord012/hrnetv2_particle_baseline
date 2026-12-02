@@ -6,7 +6,7 @@ import torch
 from torch.nn import functional as F
 
 from data import BinaryMaskSource, IGNORE_INDEX, NUM_CLASSES, ParticleDataset
-from model import HRNetW32Seg
+from train.model import HRNetW32Seg
 from config import parse_args
 
 
