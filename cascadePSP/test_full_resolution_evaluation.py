@@ -7,6 +7,8 @@ import numpy as np
 from PIL import Image
 import torch
 
+from dataset.fss_refinement_dataset import FSSRefinementDataset
+
 from util.confusion_matrix import save_validation_confusion_matrix
 from util.full_resolution_evaluation import evaluate_full_resolution
 
@@ -53,12 +55,19 @@ class FullResolutionEvaluationTests(unittest.TestCase):
     def test_validation_inputs_full_image_without_cropping(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            _, _, samples = self._create_validation_data(root)
+            ground_truth_root, segment_root, samples = self._create_validation_data(root)
+            dataset = FSSRefinementDataset(
+                ground_truth_root,
+                segment_root,
+                augment=True,
+                preserve_resolution=True,
+            )
             model = SegmentEchoModel()
             metrics = evaluate_full_resolution(
                 model,
                 samples,
                 torch.device("cpu"),
+                augmentation=dataset.augment_full_resolution,
             )
 
         self.assertEqual(model.input_shapes, [(232, 240)] * 3)
@@ -67,6 +76,48 @@ class FullResolutionEvaluationTests(unittest.TestCase):
         self.assertEqual(metrics["confusion_matrix"][0, 0], 240 * 232 - 3 * 15 * 15)
         for class_index in range(1, 4):
             self.assertEqual(metrics["confusion_matrix"][class_index, class_index], 15 * 15)
+
+    def test_validation_dataset_keeps_original_dimensions(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            ground_truth_root, segment_root, _ = self._create_validation_data(root)
+            dataset = FSSRefinementDataset(
+                ground_truth_root,
+                segment_root,
+                augment=True,
+                preserve_resolution=True,
+            )
+            image, _, _ = dataset[0]
+
+        self.assertEqual(tuple(image.shape[-2:]), (232, 240))
+
+    def test_full_resolution_augmentation_keeps_masks_aligned_and_native_size(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            ground_truth_root, segment_root, samples = self._create_validation_data(root)
+            dataset = FSSRefinementDataset(
+                ground_truth_root,
+                segment_root,
+                augment=True,
+                preserve_resolution=True,
+            )
+            image_path, segment_path, target_path, class_name, _ = samples[0]
+            with Image.open(image_path) as source:
+                image = np.asarray(source.convert("RGB"))
+            with Image.open(segment_path) as source:
+                mask = np.asarray(source.convert("L")) > 0
+            with Image.open(target_path) as source:
+                target = np.asarray(source.convert("L")) > 0
+
+            augmented_image, segments, targets = dataset.augment_full_resolution(
+                image,
+                {class_name: mask},
+                {class_name: target},
+            )
+
+        self.assertEqual(augmented_image.shape, image.shape)
+        self.assertEqual(segments[class_name].shape, mask.shape)
+        np.testing.assert_array_equal(segments[class_name], targets[class_name])
 
     def test_confusion_report_records_full_resolution_validation(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

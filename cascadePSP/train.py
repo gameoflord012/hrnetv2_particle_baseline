@@ -43,11 +43,16 @@ def freeze_early_backbone_layers(model):
 
 
 @torch.no_grad()
-def validate(model, samples, device, logger, iteration):
+def validate(model, samples, device, logger, iteration, augmentation=None):
     was_training = model.training
     model.eval()
     try:
-        metrics = evaluate_full_resolution(model, samples, device)
+        metrics = evaluate_full_resolution(
+            model,
+            samples,
+            device,
+            augmentation=augmentation,
+        )
     finally:
         model.train(was_training)
 
@@ -131,6 +136,8 @@ def main():
     source_dataset = FSSRefinementDataset(
         para["ground_truth"],
         para["segment"],
+        augment=True,
+        preserve_resolution=True,
     )
     image_ids = sorted({
         sample_id.split("/", 1)[1] for sample_id in source_dataset.sample_ids
@@ -254,6 +261,7 @@ def main():
                     next(model.parameters()).device,
                     logger,
                     total_iter,
+                    augmentation=source_dataset.augment_full_resolution,
                 )
                 val_iou = val_metrics["intersection"] / val_metrics["union"]
                 if val_iou > best_val_iou:

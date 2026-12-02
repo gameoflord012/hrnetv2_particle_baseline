@@ -56,7 +56,7 @@ def predict_full_resolution(model, image, segments, device):
 
 
 @torch.inference_mode()
-def evaluate_full_resolution(model, samples, device):
+def evaluate_full_resolution(model, samples, device, augmentation=None):
     samples_by_image = {}
     for image_path, segment_path, target_path, class_name, image_id in samples:
         class_samples = samples_by_image.setdefault(image_id, {})
@@ -103,6 +103,16 @@ def evaluate_full_resolution(model, samples, device):
             raise ValueError(
                 f"Image and masks have different dimensions for {image_id}"
             )
+        if augmentation is not None:
+            image, segments, targets = augmentation(image, segments, targets)
+            if any(
+                mask.shape != image.shape[:2]
+                for mask in (*segments.values(), *targets.values())
+            ):
+                raise ValueError(
+                    f"Augmented image and masks have different dimensions for "
+                    f"{image_id}"
+                )
 
         probabilities = predict_full_resolution(
             model,

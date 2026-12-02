@@ -13,10 +13,18 @@ from dataset.reseed import reseed
 class FSSRefinementDataset(Dataset):
     """Pair class-wise COCO ground truth with HRNet masks using matching filenames."""
 
-    def __init__(self, ground_truth_root, segment_root, sample_ids=None, augment=True):
+    def __init__(
+        self,
+        ground_truth_root,
+        segment_root,
+        sample_ids=None,
+        augment=True,
+        preserve_resolution=False,
+    ):
         self.ground_truth_root = Path(ground_truth_root)
         self.segment_root = Path(segment_root)
         self.augment = augment
+        self.preserve_resolution = preserve_resolution
 
         if not self.ground_truth_root.is_dir():
             raise FileNotFoundError(f"Ground-truth FSS directory not found: {self.ground_truth_root}")
@@ -74,16 +82,21 @@ class FSSRefinementDataset(Dataset):
         ]
 
         if augment:
-            self.geometry_transform = transforms.Compose([
-                transforms.RandomCrop((224, 224), pad_if_needed=True),
-                transforms.RandomHorizontalFlip(),
-            ])
-            image_transforms = [
+            geometry_transforms = []
+            if not preserve_resolution:
+                geometry_transforms.append(
+                    transforms.RandomCrop((224, 224), pad_if_needed=True)
+                )
+            geometry_transforms.append(transforms.RandomHorizontalFlip())
+            self.geometry_transform = transforms.Compose(geometry_transforms)
+            self.image_augmentation = transforms.Compose([
                 transforms.ColorJitter(0.2, 0.05, 0.05, 0),
                 transforms.RandomGrayscale(),
-            ]
+            ])
+            image_transforms = [self.image_augmentation]
         else:
-            self.geometry_transform = transforms.CenterCrop((224, 224))
+            self.geometry_transform = None
+            self.image_augmentation = None
             image_transforms = []
         self.im_transform = transforms.Compose(image_transforms + [
             transforms.ToTensor(),
@@ -112,6 +125,38 @@ class FSSRefinementDataset(Dataset):
     def __len__(self):
         return len(self.samples)
 
+    def augment_full_resolution(self, image, segments, targets):
+        if not self.augment or not self.preserve_resolution:
+            raise ValueError(
+                "Full-resolution augmentation requires augment=True and "
+                "preserve_resolution=True"
+            )
+
+        seed = int(np.random.randint(2147483647))
+        image = Image.fromarray(np.asarray(image, dtype=np.uint8), mode="RGB")
+        reseed(seed)
+        image = self.geometry_transform(image)
+        image = self.image_augmentation(image)
+
+        def transform_masks(masks):
+            transformed = {}
+            for class_name, mask in masks.items():
+                mask_image = Image.fromarray(
+                    np.asarray(mask, dtype=np.uint8) * 255,
+                    mode="L",
+                )
+                reseed(seed)
+                transformed[class_name] = (
+                    np.asarray(self.geometry_transform(mask_image)) > 0
+                )
+            return transformed
+
+        return (
+            np.asarray(image),
+            transform_masks(segments),
+            transform_masks(targets),
+        )
+
     def __getitem__(self, index):
         image_path, segment_path, gt_path, _, _ = self.samples[index]
         with Image.open(image_path) as source:
@@ -133,10 +178,6 @@ class FSSRefinementDataset(Dataset):
             reseed(seed)
             segment = self.geometry_transform(segment)
             reseed(seed)
-            gt = self.geometry_transform(gt)
-        else:
-            image = self.geometry_transform(image)
-            segment = self.geometry_transform(segment)
             gt = self.geometry_transform(gt)
 
         image = self.im_transform(image)
