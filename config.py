@@ -19,8 +19,8 @@ TRAIN = {
     "max_train_batches": 0,  # 0 = all batches; positive values are for smoke tests.
     "patience": 10,  # Freeze epochs without a new best validation Particle IoU before stopping.
     "min_delta": 0.0,
-    "scheduler_factor": 0.5,
-    "scheduler_patience": 10,  # LR scheduler monitors validation CE, not mIoU.
+    "scheduler_factor": 0.4,
+    "scheduler_patience": 5,  # LR scheduler monitors validation CE, not mIoU.
 }
 
 # GPU smoke check shares data settings and LR with TRAIN.

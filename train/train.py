@@ -96,13 +96,10 @@ def main():
 
     # Use a CUDA GPU when available; otherwise train on the CPU.
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print("Device:", device)
 
     # Load binary mask pairs (0=Background, 255=Particle) and split into train/val.
     source = BinaryMaskSource(args.images, args.masks)
-    print(f"Dataset: {len(source.image_ids)} image/mask pairs; skipped {source.skipped} unmasked images")
     train_ids, val_ids = make_split(source, args.out, args.seed, args.val_percent)
-    print(f"Originals: train={len(train_ids)} | val={len(val_ids)} | validation contains NO augmented samples")
 
     # Apply augmentation only to training data; keep validation data unchanged.
     train_ds = ParticleDataset(source, train_ids, args.size, augment=True)
@@ -127,7 +124,6 @@ def main():
     with torch.no_grad():
         logits = model(torch.zeros((1, 3, args.size, args.size), device=device))
         assert logits.shape == (1, NUM_CLASSES, args.size, args.size), logits.shape
-    print("Model smoke test passed:", tuple(logits.shape))
 
     # Save the run configuration and initialize best-score tracking.
     (args.out / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
@@ -135,7 +131,12 @@ def main():
     best_epoch = None
     stop_reason = "max_epochs"
     stopper = EarlyStopping(args.patience, args.min_delta)
-    print(f"Early stopping: patience={args.patience}, min_delta={args.min_delta}, stage=freeze (0 patience = disabled)")
+    wait_limit = str(args.patience) if args.patience else "off"
+    print(
+        f"[Init] device={device} | data={len(source.image_ids)} "
+        f"(train={len(train_ids)}, val={len(val_ids)}) | "
+        f"size={args.size} | batch={args.batch_size} | epochs={args.epochs} | patience={wait_limit}"
+    )
     history_path = args.out / "history.csv"
     with history_path.open("w", newline="") as f:
         writer = csv.writer(f)
@@ -190,10 +191,12 @@ def main():
             scheduler.step(scores["val_ce"])
             particle_iou = scores["particle_iou"]
             should_stop = stopper.update(particle_iou)
+            train_ce = float(np.mean(losses))
+            lr_now = optim.param_groups[0]["lr"]
             writer.writerow([
                 epoch_global,
                 "freeze",
-                np.mean(losses),
+                train_ce,
                 scores["val_ce"],
                 particle_iou,
                 scores["particle_pa"],
@@ -202,14 +205,10 @@ def main():
                 stopper.bad_epochs,
             ])
             f.flush()
-            print(
-                f"epoch={epoch_global:03d} freeze CE={np.mean(losses):.4f} "
-                f"val_Particle_IoU={particle_iou} val_mIoU={scores['miou']} "
-                f"early_stop_wait={stopper.bad_epochs}/{args.patience if args.patience else 'disabled'}"
-            )
 
             # Save a checkpoint and validation previews whenever Particle IoU improves.
-            if particle_iou is not None and particle_iou > best:
+            is_best = particle_iou is not None and particle_iou > best
+            if is_best:
                 best = particle_iou
                 best_epoch = epoch_global
                 torch.save({
@@ -224,12 +223,19 @@ def main():
                 }, args.out / "best.pt")
                 (args.out / "best_metrics.json").write_text(json.dumps(scores, indent=2))
                 save_validation_previews(model, val_ds, device, args.out, epoch=epoch_global)
+
+            p_iou_str = f"{particle_iou:.4f}" if particle_iou is not None else "n/a"
+            miou_str = f"{scores['miou']:.4f}" if scores["miou"] is not None else "n/a"
+            mark = " *" if is_best else ""
+            print(
+                f"[{epoch_global:03d}/{args.epochs:03d}] "
+                f"loss={train_ce:.4f} | val_loss={scores['val_ce']:.4f} | "
+                f"pIoU={p_iou_str} | mIoU={miou_str} | "
+                f"lr={lr_now:.1e} | wait={stopper.bad_epochs}/{wait_limit}{mark}"
+            )
             if should_stop:
                 stop_reason = "early_stopping"
-                print(
-                    f"Early stopping: {stopper.bad_epochs} freeze epochs without a gain > {args.min_delta}; "
-                    f"best epoch={best_epoch}, best Particle IoU={best:.6f}"
-                )
+                print(f"[Stop] Early stopping at epoch {epoch_global} (best={best_epoch}, pIoU={best:.4f})")
                 break
 
     # Write a compact summary of the completed training run.
@@ -243,7 +249,7 @@ def main():
         "early_stop_wait": stopper.bad_epochs,
     }
     (args.out / "training_summary.json").write_text(json.dumps(summary, indent=2))
-    print("Saved outputs to", args.out)
+    print(f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | out={args.out}")
 
 
 if __name__ == "__main__":
