@@ -29,8 +29,8 @@ class TrainingConfigTests(unittest.TestCase):
 
     def test_freeze_only_training_options(self):
         args = parse_args([])
-        self.assertEqual(args.epochs, 50)
-        self.assertEqual(args.batch_size, 4)
+        self.assertEqual(args.epochs, TRAIN["epochs"])
+        self.assertEqual(args.batch_size, TRAIN["batch_size"])
         self.assertEqual(args.images, Path("images"))
         self.assertEqual(args.masks, Path("images/binary_masks"))
         self.assertFalse(hasattr(args, "annotations"))

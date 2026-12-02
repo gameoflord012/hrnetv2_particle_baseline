@@ -16,6 +16,8 @@ from data import (
     NUM_CLASSES,
     PARTICLE_VALUE,
     ParticleDataset,
+    augment_variant,
+    random_scale_crop,
 )
 from preview.metrics import accumulate_confmat, prediction_to_binary_mask, summarize
 from train.split_utils import make_split as make_id_split
@@ -62,8 +64,42 @@ class BinaryMaskTests(unittest.TestCase):
             self.assertEqual(tuple(y.shape), (16, 16))
             uniq = set(torch.unique(y).tolist())
             self.assertTrue(uniq.issubset({0, 1, IGNORE_INDEX}))
-            # Non-square 8x6 input into 16x16 must keep 0, 1, and ignore padding 255 distinct.
-            self.assertEqual(uniq, {0, 1, IGNORE_INDEX})
+            # Variant 0 (unaugmented 8x6 into 16x16) must keep 0, 1, and ignore padding 255 distinct.
+            if i == 0:
+                self.assertEqual(uniq, {0, 1, IGNORE_INDEX})
+
+    def test_random_augmentation_preserves_valid_labels_and_scale(self):
+        img = Image.new("RGB", (40, 30), (100, 120, 140))
+        mask_arr = np.zeros((30, 40), dtype=np.uint8)
+        mask_arr[5:25, 10:30] = 1
+        mask = Image.fromarray(mask_arr, mode="L")
+
+        # Variant 0 is identity.
+        img0, mask0 = augment_variant(img, mask, 0)
+        self.assertIs(img0, img)
+        self.assertIs(mask0, mask)
+
+        # Zoom-in (crop) keeps aspect ratio and valid labels only.
+        zi_img, zi_mask = random_scale_crop(img, mask, scale_range=(1.10, 1.15))
+        self.assertLess(zi_img.size[0], 40)
+        self.assertLess(zi_img.size[1], 30)
+        self.assertEqual(zi_img.size, zi_mask.size)
+        self.assertTrue(set(np.unique(np.asarray(zi_mask)).tolist()).issubset({0, 1}))
+
+        # Zoom-out pads with IGNORE_INDEX (255) and preserves dimensions.
+        zo_img, zo_mask = random_scale_crop(img, mask, scale_range=(0.85, 0.90))
+        self.assertEqual(zo_img.size, (40, 30))
+        self.assertEqual(zo_mask.size, (40, 30))
+        zo_vals = set(np.unique(np.asarray(zo_mask)).tolist())
+        self.assertIn(IGNORE_INDEX, zo_vals)
+        self.assertTrue(zo_vals.issubset({0, 1, IGNORE_INDEX}))
+
+        # Repeated random augmentations stay valid.
+        for _ in range(20):
+            aug_img, aug_mask = augment_variant(img, mask, 1)
+            self.assertEqual(aug_img.size, aug_mask.size)
+            vals = set(np.unique(np.asarray(aug_mask)).tolist())
+            self.assertTrue(vals.issubset({0, 1, IGNORE_INDEX}))
 
     def test_rejects_non_binary_mask_and_missing_image(self):
         bad_mask = np.zeros((6, 8), dtype=np.uint8)

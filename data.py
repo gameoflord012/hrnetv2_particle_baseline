@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import random
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -39,24 +40,74 @@ def resize_letterbox(img: Image.Image, mask: Image.Image, size: int):
     return out_img, out_mask
 
 
-def augment_variant(img, mask, n):
-    # 1 original + 8 augmentations, corresponding to the operations in Section 3.1.
-    if n == 1:
-        return img.transpose(Image.Transpose.ROTATE_270), mask.transpose(Image.Transpose.ROTATE_270)
-    if n == 2:
-        return img.transpose(Image.Transpose.ROTATE_90), mask.transpose(Image.Transpose.ROTATE_90)
-    if n == 3:
-        return ImageEnhance.Brightness(img).enhance(1.20), mask
-    if n == 4:
-        return ImageEnhance.Contrast(img).enhance(1.20), mask
-    if n == 5:
-        return ImageEnhance.Sharpness(img).enhance(1.40), mask
-    if n == 6:
-        return ImageEnhance.Color(img).enhance(1.20), mask
-    if n == 7:
-        return ImageOps.mirror(img), ImageOps.mirror(mask)
-    if n == 8:
-        return ImageOps.flip(img), ImageOps.flip(mask)
+def random_scale_crop(img: Image.Image, mask: Image.Image, scale_range=(0.85, 1.15)):
+    """Apply aspect-preserving random zoom-in (crop) or zoom-out (pad with ignore)."""
+    scale = random.uniform(*scale_range)
+    if abs(scale - 1.0) < 1e-3:
+        return img, mask
+    w, h = img.size
+    if scale > 1.0:
+        crop_w = max(1, min(w, round(w / scale)))
+        crop_h = max(1, min(h, round(h / scale)))
+        x0 = random.randint(0, w - crop_w)
+        y0 = random.randint(0, h - crop_h)
+        box = (x0, y0, x0 + crop_w, y0 + crop_h)
+        return img.crop(box), mask.crop(box)
+
+    new_w = max(1, min(w, round(w * scale)))
+    new_h = max(1, min(h, round(h * scale)))
+    resized_img = img.resize((new_w, new_h), resample=Image.Resampling.BILINEAR)
+    resized_mask = mask.resize((new_w, new_h), resample=Image.Resampling.NEAREST)
+    out_img = Image.new("RGB", (w, h), (0, 0, 0))
+    out_mask = Image.new("L", (w, h), IGNORE_INDEX)
+    x0 = random.randint(0, w - new_w)
+    y0 = random.randint(0, h - new_h)
+    out_img.paste(resized_img, (x0, y0))
+    out_mask.paste(resized_mask, (x0, y0))
+    return out_img, out_mask
+
+
+def augment_variant(img: Image.Image, mask: Image.Image, n: int):
+    """Apply clean photometric jitter, full D4 geometry, and mild scale/crop before letterboxing.
+
+    Variant 0 returns the unaugmented original; variants 1..8 sample fresh random
+    augmentations each epoch. Photometric jitter runs first so it never sees
+    black padding introduced by zoom-out or letterboxing.
+    """
+    if n == 0:
+        return img, mask
+
+    # 1) Bidirectional photometric jitter on clean image pixels (before any padding).
+    if random.random() < 0.8:
+        img = ImageEnhance.Brightness(img).enhance(random.uniform(0.80, 1.20))
+    if random.random() < 0.8:
+        img = ImageEnhance.Contrast(img).enhance(random.uniform(0.80, 1.20))
+    if random.random() < 0.8:
+        img = ImageEnhance.Color(img).enhance(random.uniform(0.80, 1.20))
+    if random.random() < 0.8:
+        img = ImageEnhance.Sharpness(img).enhance(random.uniform(0.70, 1.40))
+
+    # 2) Full 8-way square symmetry: random 0/90/180/270 rotation + random H/V flips.
+    rot = random.choice((
+        None,
+        Image.Transpose.ROTATE_90,
+        Image.Transpose.ROTATE_180,
+        Image.Transpose.ROTATE_270,
+    ))
+    if rot is not None:
+        img = img.transpose(rot)
+        mask = mask.transpose(rot)
+    if random.random() < 0.5:
+        img = ImageOps.mirror(img)
+        mask = ImageOps.mirror(mask)
+    if random.random() < 0.5:
+        img = ImageOps.flip(img)
+        mask = ImageOps.flip(mask)
+
+    # 3) Mild aspect-preserving random zoom-in / zoom-out.
+    if random.random() < 0.5:
+        img, mask = random_scale_crop(img, mask, scale_range=(0.85, 1.15))
+
     return img, mask
 
 
@@ -145,9 +196,9 @@ class ParticleDataset(Dataset):
         mask = Image.fromarray(self.source.semantic_mask(stem))
         if img.size != mask.size:
             raise ValueError(f"Image/mask size mismatch: {stem}")
-        img, mask = resize_letterbox(img, mask, self.size)
         if self.augment:
             img, mask = augment_variant(img, mask, n)
+        img, mask = resize_letterbox(img, mask, self.size)
         image = np.asarray(img, dtype=np.float32) / 255.0
         label = np.asarray(mask, dtype=np.int64).copy()
         bad = np.setdiff1d(np.unique(label), [0, 1, IGNORE_INDEX])

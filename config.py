@@ -17,7 +17,7 @@ TRAIN = {
     "lr": 1e-4,
     "workers": 0,
     "max_train_batches": 0,  # 0 = all batches; positive values are for smoke tests.
-    "patience": 5,  # Freeze epochs without a new best validation Particle IoU before stopping.
+    "patience": 10,  # Freeze epochs without a new best validation Particle IoU before stopping.
     "min_delta": 0.0,
     "scheduler_factor": 0.5,
     "scheduler_patience": 10,  # LR scheduler monitors validation CE, not mIoU.
