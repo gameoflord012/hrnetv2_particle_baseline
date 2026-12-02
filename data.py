@@ -1,17 +1,25 @@
 """Data loader and eight paper-inspired augmentation variants.
-Inputs: original images and COCO instances JSON; masks are decoded on demand.
+Inputs: original images and binary PNG masks (0=Background, 255=Particle).
 """
 from __future__ import annotations
 
 from pathlib import Path
 import hashlib
 import numpy as np
-from pycocotools.coco import COCO
 import torch
 from torch.utils.data import Dataset
 from PIL import Image, ImageOps, ImageEnhance
 
-CLASSES = {"Brush": 1, "Burr": 2, "Cast": 3}
+BACKGROUND_VALUE = 0
+PARTICLE_VALUE = 255
+IGNORE_INDEX = 255
+CLASSES = ("Background", "Particle")
+CLASS_VALUES = {"Background": BACKGROUND_VALUE, "Particle": PARTICLE_VALUE}
+NUM_CLASSES = len(CLASSES)
+
+IMAGE_EXT = ".jpg"
+MASK_EXT = ".png"
+
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -24,7 +32,7 @@ def resize_letterbox(img: Image.Image, mask: Image.Image, size: int):
     img = img.resize(new_size, resample=Image.Resampling.BILINEAR)
     mask = mask.resize(new_size, resample=Image.Resampling.NEAREST)
     out_img = Image.new("RGB", (size, size), (0, 0, 0))
-    out_mask = Image.new("L", (size, size), 255)
+    out_mask = Image.new("L", (size, size), IGNORE_INDEX)
     xy = ((size - new_size[0]) // 2, (size - new_size[1]) // 2)
     out_img.paste(img, xy)
     out_mask.paste(mask, xy)
@@ -52,65 +60,66 @@ def augment_variant(img, mask, n):
     return img, mask
 
 
-class CocoSource:
-    """Shared annotation index; never cache decoded masks or image pixels."""
-    def __init__(self, annotations, images, verified_background=False):
-        self.annotations = Path(annotations)
+class BinaryMaskSource:
+    """Shared index of image and binary mask pairs (0=Background, 255=Particle)."""
+    def __init__(self, images, masks):
         self.root = Path(images).resolve()
-        self.verified_background = verified_background
-        self.fingerprint = hashlib.sha256(self.annotations.read_bytes()).hexdigest()
-        self.coco = COCO(str(self.annotations))
-        for key in ("images", "annotations", "categories"):
-            records = self.coco.dataset[key]
-            if len({r["id"] for r in records}) != len(records):
-                raise ValueError(f"Duplicate COCO IDs in {key}")
-        self.category_map = {c["id"]: CLASSES[c["name"]]
-                             for c in self.coco.cats.values() if c["name"] in CLASSES}
-        for ann in self.coco.anns.values():
-            if ann["image_id"] not in self.coco.imgs:
-                raise ValueError(f"Unknown image in annotation {ann['id']}")
-            if ann["category_id"] not in self.category_map:
-                raise ValueError(f"Unsupported category in annotation {ann['id']}; supported: {list(CLASSES)}")
-            if not ann.get("segmentation"):
-                raise ValueError(f"Annotation {ann['id']} has no segmentation; bbox-only labels are unsupported")
-        self.image_ids = sorted(i for i in self.coco.imgs if self.coco.imgToAnns.get(i))
-        self.skipped = len(self.coco.imgs) - len(self.image_ids)
-        self.img_files = {}
-        used = set()
-        for image_id in self.image_ids:
-            info = self.coco.imgs[image_id]
-            if min(info["width"], info["height"]) <= 0:
-                raise ValueError(f"Invalid dimensions for image {image_id}")
-            name = info["file_name"].replace("\\", "/")
-            path = (self.root / name).resolve()
-            if not path.is_relative_to(self.root):
-                raise ValueError(f"Image path escapes image directory: {name}")
-            if not path.is_file():
-                path = self.root / Path(name).name  # CVAT export flattened on disk.
-            if not path.is_file():
-                raise FileNotFoundError(f"Missing COCO image: {name}")
-            if path in used:
-                raise ValueError(f"Multiple image IDs resolve to the same file: {path}")
-            used.add(path)
-            self.img_files[image_id] = path
-        if not self.image_ids:
-            raise ValueError("No segmented images found in COCO JSON")
+        self.masks_root = Path(masks).resolve()
+        if not self.root.is_dir():
+            raise FileNotFoundError(f"Image directory not found: {self.root}")
+        if not self.masks_root.is_dir():
+            raise FileNotFoundError(f"Mask directory not found: {self.masks_root}")
 
-    def semantic_mask(self, image_id):
-        info = self.coco.imgs[image_id]
-        # 0 remains unassigned while merging; 255 marks permanent conflicts.
-        labels = np.zeros((info["height"], info["width"]), dtype=np.uint8)
-        for ann in self.coco.imgToAnns[image_id]:
-            class_id = self.category_map[ann["category_id"]]
-            mask = self.coco.annToMask(ann).astype(bool)
-            if mask.shape != labels.shape:
-                raise ValueError(f"Segmentation dimensions mismatch: annotation {ann['id']}")
-            conflict = mask & (labels != 0) & (labels != class_id)
-            labels[mask & (labels == 0)] = class_id
-            labels[conflict] = 255
-        if not self.verified_background:
-            labels[labels == 0] = 255
-        return labels
+        imgs_by_stem = {
+            path.stem: path
+            for path in sorted(self.root.iterdir())
+            if path.is_file() and path.suffix.lower() == IMAGE_EXT
+        }
+        masks_by_stem = {
+            path.stem: path
+            for path in sorted(self.masks_root.iterdir())
+            if path.is_file() and path.suffix.lower() == MASK_EXT
+        }
+
+        self.image_ids = []
+        self.img_files = {}
+        self.mask_files = {}
+        for stem, mask_path in sorted(masks_by_stem.items()):
+            img_path = imgs_by_stem.get(stem)
+            if img_path is None:
+                raise FileNotFoundError(f"Missing image for binary mask: {mask_path.name}")
+            self.image_ids.append(stem)
+            self.img_files[stem] = img_path
+            self.mask_files[stem] = mask_path
+
+        if not self.image_ids:
+            raise ValueError(f"No image/mask pairs found in {self.root} and {self.masks_root}")
+
+        self.skipped = len(imgs_by_stem) - len(self.image_ids)
+        digest = hashlib.sha256()
+        for stem in self.image_ids:
+            digest.update(stem.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(self.mask_files[stem].read_bytes())
+            digest.update(b"\0")
+        self.fingerprint = digest.hexdigest()
+
+    def binary_mask(self, image_id) -> np.ndarray:
+        """Load raw binary mask with values 0 (Background) and 255 (Particle)."""
+        with Image.open(self.mask_files[image_id]) as source_mask:
+            arr = np.asarray(source_mask.convert("L"), dtype=np.uint8)
+        bad = np.setdiff1d(np.unique(arr), [BACKGROUND_VALUE, PARTICLE_VALUE])
+        if bad.size:
+            raise ValueError(
+                f"Mask {image_id} contains invalid pixel values {bad.tolist()}; "
+                f"expected only [{BACKGROUND_VALUE}, {PARTICLE_VALUE}]"
+            )
+        return arr
+
+    def semantic_mask(self, image_id) -> np.ndarray:
+        """Map binary mask values (0, 255) to contiguous class indices (0, 1)."""
+        raw = self.binary_mask(image_id)
+        return (raw == PARTICLE_VALUE).astype(np.uint8)
 
 
 class ParticleDataset(Dataset):
@@ -131,6 +140,8 @@ class ParticleDataset(Dataset):
         stem = self.image_ids[i // 9] if self.augment else self.image_ids[i]
         with Image.open(self.img_files[stem]) as source_image:
             img = source_image.convert("RGB")
+        # Semantic class indices (0=Background, 1=Particle) avoid colliding with
+        # letterbox padding IGNORE_INDEX=255.
         mask = Image.fromarray(self.source.semantic_mask(stem))
         if img.size != mask.size:
             raise ValueError(f"Image/mask size mismatch: {stem}")
@@ -139,7 +150,7 @@ class ParticleDataset(Dataset):
             img, mask = augment_variant(img, mask, n)
         image = np.asarray(img, dtype=np.float32) / 255.0
         label = np.asarray(mask, dtype=np.int64).copy()
-        bad = np.setdiff1d(np.unique(label), [0, 1, 2, 3, 255])
+        bad = np.setdiff1d(np.unique(label), [0, 1, IGNORE_INDEX])
         if bad.size:
             raise ValueError(f"Invalid class IDs in {stem}: {bad.tolist()}")
         image = (image - MEAN) / STD

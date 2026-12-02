@@ -6,9 +6,8 @@ from pathlib import Path
 
 # Edit these values, then run python train.py. Paths are relative to the cwd.
 TRAIN = {
-    "annotations": Path("images/instances_default.json"),
     "images": Path("images"),
-    "verified_background": False,  # True only when unlabeled pixels are verified background.
+    "masks": Path("images/binary_masks"),
     "out": Path("runs/hrnetw32_baseline"),
     "size": 640,
     "seed": 42,
@@ -18,7 +17,7 @@ TRAIN = {
     "lr": 1e-4,
     "workers": 0,
     "max_train_batches": 0,  # 0 = all batches; positive values are for smoke tests.
-    "patience": 5,  # Freeze epochs without a new best validation mIoU before stopping.
+    "patience": 5,  # Freeze epochs without a new best validation Particle IoU before stopping.
     "min_delta": 0.0,
     "scheduler_factor": 0.5,
     "scheduler_patience": 10,  # LR scheduler monitors validation CE, not mIoU.
@@ -30,7 +29,7 @@ GPU_CHECK = {"size": 320, "threads": 2}
 
 def parse_args(argv=None, *, gpu_check=False):
     defaults = ({key: TRAIN[key] for key in
-                 ("annotations", "images", "verified_background", "lr")}
+                 ("images", "masks", "lr")}
                 | GPU_CHECK) if gpu_check else TRAIN
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for name, default in defaults.items():

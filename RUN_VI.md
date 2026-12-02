@@ -3,7 +3,7 @@
 ## Xuất ảnh đối chiếu toàn bộ validation
 
 ```powershell
-.\.venv-gpu\Scripts\python.exe export_validation.py --run runs/validation_previews
+.\.venv-gpu\Scripts\python.exe metrics.py --run runs/validation_previews
 ```
 
 Không train lại. Lệnh nạp `best.pt`, cấu hình và đúng split đã lưu, kiểm tra
@@ -17,43 +17,6 @@ checksum annotation rồi xuất vào `runs/validation_previews/validation_previ
 Prediction được cắt bỏ letterbox và đưa về kích thước ảnh gốc bằng nearest-neighbor
 để đối chiếu trực quan; chỉ số validation vẫn được tính ở kích thước model.
 Các lần train mới tự xuất toàn bộ ảnh này mỗi khi cập nhật checkpoint tốt nhất.
-
-## Xuất dự đoán thành cấu trúc FSS
-
-Mặc định script vẫn giữ tính năng cũ: nạp `best.pt`, chạy model rồi xuất mask dự
-đoán:
-
-```powershell
-.\.venv-gpu\Scripts\python.exe export_fss.py
-```
-
-Kết quả nằm ở `runs/hrnetw32_gpu320/fss_export/`. Mặc định script dùng run
-`runs/hrnetw32_gpu320`; do config của run cũ không lưu đường dẫn COCO, script
-dùng mặc định hiện tại trong `config.py` (`images/instances_default.json` và
-`images/`). Có thể override đường dẫn bằng `--annotations PATH` và `--images PATH`,
-hoặc chọn run khác bằng `--run PATH`.
-
-Muốn xuất **ảnh và ground-truth masks có sẵn trong COCO**, không chạy model hay
-đọc checkpoint, thêm `--ground-truth`:
-
-```powershell
-.\.venv-gpu\Scripts\python.exe export_fss.py --ground-truth
-```
-
-Kết quả mặc định nằm ở `images/fss_export/`. Cả hai chế độ tạo cấu trúc:
-
-```text
-fss_export/
-  Brush/
-    <image_id>.jpg
-    <image_id>.png
-  Burr/
-  Cast/
-```
-
-Mỗi class có ảnh JPG và mask PNG cùng tên. Ở chế độ `--ground-truth`, mask trắng
-là pixel thuộc class theo COCO annotation; ở chế độ mặc định, đó là pixel model
-dự đoán thuộc class. Có thể đổi đích bằng `--output PATH`.
 
 Giải nén toàn bộ ZIP, mở PowerShell trong thư mục chứa `train.py`.
 Nên đặt project trên ổ còn nhiều dung lượng. Không cần dùng đường dẫn ổ D của máy tác giả.
@@ -210,6 +173,6 @@ Tỷ lệ tính trên ảnh có annotation, trước augmentation. Cần ít nh�
 
 Khi đổi tỷ lệ, dùng `--out` mới (ví dụ `runs/coco_80_20`). Code báo lỗi nếu split
 đã lưu dùng tỷ lệ khác, không tự chia lại và làm thay đổi kết quả cũ.
-`export_validation.py` vẫn dùng đúng split đã lưu của các lượt cũ (như 56/8).
+`metrics.py` vẫn dùng đúng split đã lưu của các lượt cũ.
 Logic chia ID và lưu/đọc `split.json` nằm trong `split_utils.py`, dùng được lại
 với ID chuỗi như tên ảnh của các dataset khác.

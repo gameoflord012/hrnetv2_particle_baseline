@@ -1,5 +1,6 @@
 import contextlib
 import io
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -9,12 +10,13 @@ from early_stopping import EarlyStopping
 
 class TrainingConfigTests(unittest.TestCase):
     def test_config_and_overrides(self):
-        with patch.dict(TRAIN, epochs=12, verified_background=True):
+        with patch.dict(TRAIN, epochs=12, masks=Path("custom/masks")):
             self.assertEqual(parse_args([]).epochs, 12)
-            args = parse_args(['--epochs', '20', '--no-verified-background'])
+            self.assertEqual(parse_args([]).masks, Path("custom/masks"))
+            args = parse_args(["--epochs", "20", "--masks", "other/masks"])
             self.assertEqual(args.epochs, 20)
-            self.assertFalse(args.verified_background)
-            self.assertTrue(parse_args([], gpu_check=True).verified_background)
+            self.assertEqual(args.masks, Path("other/masks"))
+            self.assertEqual(parse_args([], gpu_check=True).masks, Path("custom/masks"))
 
     def test_invalid_config(self):
         for flags in (['--lr', '0'], ['--scheduler-factor', '1'],
@@ -29,6 +31,10 @@ class TrainingConfigTests(unittest.TestCase):
         args = parse_args([])
         self.assertEqual(args.epochs, 50)
         self.assertEqual(args.batch_size, 4)
+        self.assertEqual(args.images, Path("images"))
+        self.assertEqual(args.masks, Path("images/binary_masks"))
+        self.assertFalse(hasattr(args, "annotations"))
+        self.assertFalse(hasattr(args, "verified_background"))
         self.assertFalse(hasattr(args, "freeze_epochs"))
         self.assertFalse(hasattr(args, "unfreeze_epochs"))
         with contextlib.redirect_stderr(io.StringIO()):

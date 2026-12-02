@@ -10,7 +10,7 @@ import timm
 
 
 class HRNetW32Seg(nn.Module):
-    def __init__(self, n_classes: int = 4, imagenet_pretrained: bool = True):
+    def __init__(self, n_classes: int = 2, imagenet_pretrained: bool = True):
         super().__init__()
         # timm provides the high-resolution HRNet stage-4 feature branches.
         # Empty feature_location avoids adding the classification-specific
