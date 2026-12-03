@@ -6,7 +6,7 @@ import torch
 from torch.nn import functional as F
 
 from data import BinaryMaskSource, IGNORE_INDEX, NUM_CLASSES, ParticleDataset
-from train.model import HRNetW32Seg
+from models import build_model
 from config import parse_args
 
 
@@ -30,8 +30,8 @@ def main():
     dataset = ParticleDataset(source, source.image_ids[:1], size=args.size)
     x, y, name = dataset[0]
 
-    # Create 2-class HRNet without ImageNet weights, move it to the GPU, and enable training mode.
-    model = HRNetW32Seg(NUM_CLASSES, imagenet_pretrained=False).cuda().train()
+    # Create 2-class model without ImageNet weights, move it to the GPU, and enable training mode.
+    model = build_model(args.model, NUM_CLASSES, imagenet_pretrained=False).cuda().train()
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
 
     # Start timing immediately before the forward pass.

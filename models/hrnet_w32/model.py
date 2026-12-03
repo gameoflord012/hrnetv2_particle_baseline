@@ -9,8 +9,16 @@ from torch import nn
 from torch.nn import functional as F
 import timm
 
+from models.base import BaseSegModel, register_model
 
-class HRNetW32Seg(nn.Module):
+
+@register_model(
+    "hrnet_w32",
+    display_name="HRNetV2-W32",
+    family="Parallel High-Res CNN",
+    backbone="hrnet_w32.ms_in1k",
+)
+class HRNetW32Seg(BaseSegModel):
     def __init__(self, n_classes: int = 2, imagenet_pretrained: bool = True):
         super().__init__()
         # timm provides the high-resolution HRNet stage-4 feature branches.
@@ -33,15 +41,11 @@ class HRNetW32Seg(nn.Module):
         features = self.encoder(x)
         top_size = features[0].shape[-2:]
         fusion = torch.cat(
-            [features[0]] + [F.interpolate(f, size=top_size, mode="bilinear", align_corners=False)
-                             for f in features[1:]],
+            [features[0]] + [
+                F.interpolate(f, size=top_size, mode="bilinear", align_corners=False)
+                for f in features[1:]
+            ],
             dim=1,
         )
         logits = self.seg_head(fusion)
         return F.interpolate(logits, size=x.shape[-2:], mode="bilinear", align_corners=False)
-
-    def freeze_encoder(self, freeze: bool):
-        for param in self.encoder.parameters():
-            param.requires_grad_(not freeze)
-        if freeze:
-            self.encoder.eval()  # Also freeze running statistics in BatchNorm.

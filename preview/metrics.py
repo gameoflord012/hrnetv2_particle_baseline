@@ -23,7 +23,7 @@ from data import (
     PARTICLE_VALUE,
     ParticleDataset,
 )
-from train.model import HRNetW32Seg
+from models import build_model
 from train.split_utils import make_split as make_id_split
 
 CLASS_VALUES = (BACKGROUND_VALUE, PARTICLE_VALUE)
@@ -55,12 +55,19 @@ def summarize(cm):
         vals = [v for v in xs if v is not None]
         return float(np.mean(vals)) if vals else None
 
+    tn, fp = float(cm[0, 0]), float(cm[0, 1])
+    fn, tp_fg = float(cm[1, 0]), float(cm[1, 1])
+    precision = float(tp_fg / (tp_fg + fp)) if (tp_fg + fp) else None
+    dice = float(2.0 * tp_fg / (2.0 * tp_fg + fp + fn)) if (2.0 * tp_fg + fp + fn) else None
+
     return {
         "class_values": dict(zip(CLASSES, CLASS_VALUES)),
         "iou": dict(zip(CLASSES, iou)),
         "pa": dict(zip(CLASSES, pa)),
         "particle_iou": iou[1],
         "particle_pa": pa[1],
+        "particle_precision": precision,
+        "particle_dice": dice,
         "miou": mean_defined(iou),
         "mpa": mean_defined(pa),
         "confusion_matrix": cm.int().tolist(),
@@ -184,7 +191,8 @@ def export_validation(run: Path, images: Path | None = None, masks: Path | None 
     dataset = ParticleDataset(source, val_ids, size=config["size"], augment=False)
     torch.set_num_threads(2)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = HRNetW32Seg(NUM_CLASSES, imagenet_pretrained=False)
+    model_name = checkpoint.get("model_name") or config.get("model", "hrnet_w32")
+    model = build_model(model_name, NUM_CLASSES, imagenet_pretrained=False)
     model.load_state_dict(checkpoint["model"])
     model.to(device).eval()
     save_validation_previews(model, dataset, device, run, epoch=checkpoint["epoch"])

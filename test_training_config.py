@@ -17,6 +17,12 @@ class TrainingConfigTests(unittest.TestCase):
             self.assertEqual(args.epochs, 20)
             self.assertEqual(args.masks, Path("other/masks"))
             self.assertEqual(parse_args([], gpu_check=True).masks, Path("custom/masks"))
+        self.assertEqual(parse_args([]).out, Path("runs/hrnet_w32"))
+        self.assertEqual(parse_args(["--model", "custom_arch"]).out, Path("runs/custom_arch"))
+        self.assertEqual(
+            parse_args(["--model", "custom_arch", "--out", "runs/manual"]).out,
+            Path("runs/manual"),
+        )
 
     def test_invalid_config(self):
         for flags in (['--lr', '0'], ['--scheduler-factor', '1'],

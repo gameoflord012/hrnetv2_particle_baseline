@@ -31,9 +31,10 @@ from data import (
     ParticleDataset,
 )
 from config import parse_args
+from models import MODEL_META, build_model
 from preview.metrics import accumulate_confmat, save_validation_previews, summarize
+from preview.report import generate_run_report
 from train.early_stopping import EarlyStopping
-from train.model import HRNetW32Seg
 from train.split_utils import make_split as make_id_split
 
 CLASSES = ["Background", "Particle"]
@@ -117,8 +118,11 @@ def main():
     # Validate one image at a time without shuffling the validation set.
     val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=args.workers)
 
-    # Build the 2-class segmentation model and move it to the selected device.
-    model = HRNetW32Seg(NUM_CLASSES).to(device)
+    # Build the selected 2-class segmentation model and move it to the selected device.
+    model = build_model(args.model, NUM_CLASSES).to(device)
+    model.freeze_encoder(True)
+    total_params, trainable_params = model.count_parameters()
+    meta = MODEL_META.get(args.model, {"display_name": args.model, "family": "Segmentation Model"})
 
     # Verify that the full output has the correct shape before training.
     with torch.no_grad():
@@ -133,8 +137,8 @@ def main():
     stopper = EarlyStopping(args.patience, args.min_delta)
     wait_limit = str(args.patience) if args.patience else "off"
     print(
-        f"[Init] device={device} | data={len(source.image_ids)} "
-        f"(train={len(train_ids)}, val={len(val_ids)}) | "
+        f"[Init] model={args.model} ({total_params/1e6:.2f}M, train={trainable_params/1e6:.2f}M) | "
+        f"device={device} | data={len(source.image_ids)} (train={len(train_ids)}, val={len(val_ids)}) | "
         f"size={args.size} | batch={args.batch_size} | epochs={args.epochs} | patience={wait_limit}"
     )
     history_path = args.out / "history.csv"
@@ -151,7 +155,6 @@ def main():
             "mpa",
             "early_stop_wait",
         ])
-        model.freeze_encoder(True)
         optim = torch.optim.Adam([w for w in model.parameters() if w.requires_grad], lr=args.lr)
         scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optim,
@@ -212,6 +215,7 @@ def main():
                 best = particle_iou
                 best_epoch = epoch_global
                 torch.save({
+                    "model_name": args.model,
                     "model": model.state_dict(),
                     "epoch": epoch_global,
                     "scores": scores,
@@ -238,18 +242,24 @@ def main():
                 print(f"[Stop] Early stopping at epoch {epoch_global} (best={best_epoch}, pIoU={best:.4f})")
                 break
 
-    # Write a compact summary of the completed training run.
+    # Write a compact summary and standalone Markdown report for this run.
     summary = {
+        "model": args.model,
+        "display_name": meta["display_name"],
+        "family": meta["family"],
         "stop_reason": stop_reason,
         "epochs_completed": epoch_global,
         "best_epoch": best_epoch,
         "best_particle_iou": best,
+        "total_params": total_params,
+        "trainable_params": trainable_params,
         "patience": args.patience,
         "min_delta": args.min_delta,
         "early_stop_wait": stopper.bad_epochs,
     }
     (args.out / "training_summary.json").write_text(json.dumps(summary, indent=2))
-    print(f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | out={args.out}")
+    report_path = generate_run_report(args.out)
+    print(f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | report={report_path}")
 
 
 if __name__ == "__main__":

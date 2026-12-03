@@ -4,11 +4,12 @@ import math
 from pathlib import Path
 
 
-# Edit these values, then run python train.py. Paths are relative to the cwd.
+# Edit these values, then run python train/train.py. Paths are relative to the cwd.
 TRAIN = {
+    "model": "hrnet_w32",
     "images": Path("images"),
     "masks": Path("images/binary_masks"),
-    "out": Path("runs/hrnetw32_baseline"),
+    "out": None,  # Defaults to runs/<model> when not explicitly set.
     "size": 640,
     "seed": 42,
     "val_percent": 20.0,  # Validation percentage; train uses the remaining 80%.
@@ -29,17 +30,21 @@ GPU_CHECK = {"size": 320, "threads": 2}
 
 def parse_args(argv=None, *, gpu_check=False):
     defaults = ({key: TRAIN[key] for key in
-                 ("images", "masks", "lr")}
+                 ("model", "images", "masks", "lr")}
                 | GPU_CHECK) if gpu_check else TRAIN
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for name, default in defaults.items():
         options = {"default": default, "help": name.replace("_", " ")}
         if isinstance(default, bool):
             options["action"] = argparse.BooleanOptionalAction
+        elif name == "out" or isinstance(default, Path):
+            options["type"] = Path
         else:
-            options["type"] = Path if isinstance(default, Path) else type(default)
+            options["type"] = type(default)
         parser.add_argument("--" + name.replace("_", "-"), **options)
     args = parser.parse_args(argv)
+    if not gpu_check and args.out is None:
+        args.out = Path("runs") / args.model
     positive = ("size", "lr", "threads") if gpu_check else (
         "size", "lr", "batch_size")
     for name in positive:
