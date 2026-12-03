@@ -15,7 +15,6 @@ import sys
 import numpy as np
 from PIL import Image
 import torch
-import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,9 +80,9 @@ def validate(model, loader, device):
     losses = []
     for x, y, _ in loader:
         x, y = x.to(device), y.to(device)
-        logits = model(x)
-        losses.append(float(F.cross_entropy(logits, y, ignore_index=IGNORE_INDEX)))
-        accumulate_confmat(cm, logits, y)
+        outputs = model(x)
+        losses.append(float(model.compute_val_loss(outputs, y, ignore_index=IGNORE_INDEX)))
+        accumulate_confmat(cm, model.predict(outputs), y)
     result = summarize(cm)
     result["val_ce"] = float(np.mean(losses))
     return result
@@ -124,10 +123,11 @@ def main():
     total_params, trainable_params = model.count_parameters()
     meta = MODEL_META.get(args.model, {"display_name": args.model, "family": "Segmentation Model"})
 
-    # Verify that the full output has the correct shape before training.
+    # Verify that the decoded prediction has the correct spatial shape before training.
     with torch.no_grad():
-        logits = model(torch.zeros((1, 3, args.size, args.size), device=device))
-        assert logits.shape == (1, NUM_CLASSES, args.size, args.size), logits.shape
+        sample_out = model(torch.zeros((1, 3, args.size, args.size), device=device))
+        sample_pred = model.predict(sample_out)
+        assert sample_pred.shape == (1, args.size, args.size), sample_pred.shape
 
     # Save the run configuration and initialize best-score tracking.
     (args.out / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
@@ -181,8 +181,8 @@ def main():
                     break
                 x, y = x.to(device), y.to(device)
                 optim.zero_grad(set_to_none=True)
-                logits = model(x)
-                loss = F.cross_entropy(logits, y, ignore_index=IGNORE_INDEX)
+                outputs = model(x)
+                loss = model.compute_loss(outputs, y, ignore_index=IGNORE_INDEX)
                 if not torch.isfinite(loss):
                     raise ValueError("Nonfinite loss; check that training masks contain valid labeled pixels")
                 loss.backward()

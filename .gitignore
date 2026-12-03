@@ -34,5 +34,5 @@ fss_export
 log
 cascadePSP/pretrained/new_model
 images
-cascadePSP
+.cascadePSP
 /*.log

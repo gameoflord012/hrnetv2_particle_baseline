@@ -3,7 +3,6 @@
 import time
 
 import torch
-from torch.nn import functional as F
 
 from data import BinaryMaskSource, IGNORE_INDEX, NUM_CLASSES, ParticleDataset
 from models import build_model
@@ -37,9 +36,9 @@ def main():
     # Start timing immediately before the forward pass.
     start = time.perf_counter()
 
-    # Forward creates logits; backward computes gradients; Adam performs one update.
-    logits = model(x.unsqueeze(0).cuda())
-    loss = F.cross_entropy(logits, y.unsqueeze(0).cuda(), ignore_index=IGNORE_INDEX)
+    # Forward produces model outputs; model computes its own cost; Adam performs one update.
+    outputs = model(x.unsqueeze(0).cuda())
+    loss = model.compute_loss(outputs, y.unsqueeze(0).cuda(), ignore_index=IGNORE_INDEX)
     if not torch.isfinite(loss):
         raise ValueError('Nonfinite loss')
     loss.backward()

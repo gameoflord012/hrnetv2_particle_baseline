@@ -12,8 +12,30 @@ class BaseSegModel(ABC, nn.Module):
     encoder: nn.Module
 
     @abstractmethod
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Return pixel logits of shape (B, n_classes, H, W)."""
+    def forward(self, x: torch.Tensor):
+        """Run forward pass; may return logits tensor or model-specific multi-scale outputs."""
+
+    @abstractmethod
+    def compute_loss(
+        self,
+        outputs,
+        target: torch.Tensor,
+        ignore_index: int = 255,
+    ) -> torch.Tensor:
+        """Compute training cost from forward outputs and target mask (0/1/ignore_index)."""
+
+    def compute_val_loss(
+        self,
+        outputs,
+        target: torch.Tensor,
+        ignore_index: int = 255,
+    ) -> torch.Tensor:
+        """Compute validation cost (defaults to compute_loss; override when val cost differs)."""
+        return self.compute_loss(outputs, target, ignore_index=ignore_index)
+
+    @abstractmethod
+    def predict(self, outputs) -> torch.Tensor:
+        """Decode forward outputs into integer class mask (B, H, W) with values in {0, 1}."""
 
     def freeze_encoder(self, freeze: bool) -> None:
         for param in self.encoder.parameters():

@@ -29,8 +29,8 @@ from train.split_utils import make_split as make_id_split
 CLASS_VALUES = (BACKGROUND_VALUE, PARTICLE_VALUE)
 
 
-def accumulate_confmat(cm, logits, target):
-    pred = torch.argmax(logits, dim=1)
+def accumulate_confmat(cm, preds_or_logits, target):
+    pred = torch.argmax(preds_or_logits, dim=1) if preds_or_logits.ndim == 4 else preds_or_logits
     valid = target != IGNORE_INDEX
     pred = pred[valid].long()
     gt = target[valid].long()
@@ -88,7 +88,7 @@ def save_preview(model, dataset, device, path, index=0, mask_path=None):
         raise ValueError("Preview requires an unaugmented dataset")
     model.eval()
     x, _, stem = dataset[index]
-    pred = model(x.unsqueeze(0).to(device)).argmax(1)[0].cpu().numpy()
+    pred = model.predict(model(x.unsqueeze(0).to(device)))[0].cpu().numpy()
     with Image.open(dataset.img_files[stem]) as source:
         original = source.convert("RGB")
     pred = restore_prediction(pred, original.size, dataset.size)

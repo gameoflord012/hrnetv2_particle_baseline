@@ -49,3 +49,14 @@ class HRNetW32Seg(BaseSegModel):
         )
         logits = self.seg_head(fusion)
         return F.interpolate(logits, size=x.shape[-2:], mode="bilinear", align_corners=False)
+
+    def compute_loss(
+        self,
+        outputs: torch.Tensor,
+        target: torch.Tensor,
+        ignore_index: int = 255,
+    ) -> torch.Tensor:
+        return F.cross_entropy(outputs, target, ignore_index=ignore_index)
+
+    def predict(self, outputs: torch.Tensor) -> torch.Tensor:
+        return torch.argmax(outputs, dim=1)
