@@ -84,6 +84,34 @@ class PSPResNet50OS8Tests(unittest.TestCase):
         self.assertEqual(int(pred[0, 12, 12]), 0)
         self.assertEqual(int(pred[0, 2, 2]), 0)
 
+    def test_kmeans_classical_7step_pipeline(self):
+        self.assertIn("kmeans_classical", list_models())
+        model = build_model("kmeans_classical", n_classes=2, imagenet_pretrained=False)
+        self.assertEqual(model.resolve_epochs(100), 1)
+        self.assertEqual(model.count_parameters(), (0, 0))
+        from data import MEAN, STD
+        rgb = torch.full((1, 3, 64, 64), 0.85)
+        rgb[:, :, 20:44, 20:44] = 0.10  # Dark particle in center.
+        rgb[:, :, 28:36, 28:36] = 0.90  # Bright specular reflection hole inside particle.
+        rgb[:, :, 12, 12] = 0.05        # Isolated 1px dark noise speck outside particle.
+        rgb[:, :, :8, :] = 0.0          # Top black letterbox bar.
+        rgb[:, :, 56:, :] = 0.0         # Bottom black letterbox bar.
+        mean = torch.as_tensor(MEAN).view(1, 3, 1, 1)
+        std = torch.as_tensor(STD).view(1, 3, 1, 1)
+        x = (rgb - mean) / std
+        outputs = model(x)
+        pred = model.predict(outputs)
+        self.assertEqual(tuple(pred.shape), (1, 64, 64))
+        self.assertEqual(int(pred[0, 32, 32]), 1)  # Interior specular hole must be filled (step 7).
+        self.assertEqual(int(pred[0, 12, 12]), 0)  # Isolated noise speck must be removed (steps 2 & 6).
+        self.assertEqual(int(pred[0, 2, 2]), 0)    # Letterbox bar stays background.
+        target = torch.zeros((1, 64, 64), dtype=torch.long)
+        target[:, 20:44, 20:44] = 1
+        target[:, :8, :] = 255
+        target[:, 56:, :] = 255
+        loss = model.compute_loss(outputs, target, ignore_index=255)
+        self.assertTrue(torch.isfinite(loss))
+
 
 if __name__ == "__main__":
     unittest.main()

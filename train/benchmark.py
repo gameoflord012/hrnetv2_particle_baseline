@@ -15,15 +15,19 @@ from models import list_models
 from preview.report import generate_benchmark_report
 
 
+DISABLED_MODELS = {"psp_resnet50_os8"}
+
+
 def main():
     available = list_models()
+    default_models = [m for m in available if m not in DISABLED_MODELS]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--models",
         nargs="+",
         choices=available,
-        default=list(available),
-        help=f"Registered models to benchmark (default: all {list(available)})",
+        default=default_models,
+        help=f"Registered models to benchmark (default: {default_models})",
     )
     parser.add_argument("--images", type=Path, default=TRAIN_DEFAULTS["images"])
     parser.add_argument("--masks", type=Path, default=TRAIN_DEFAULTS["masks"])

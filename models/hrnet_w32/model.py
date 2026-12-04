@@ -34,8 +34,15 @@ class HRNetW32Seg(BaseSegModel):
             feature_location="",
             out_indices=(1, 2, 3, 4),
         )
-        channels = self.encoder.feature_info.channels()
-        self.seg_head = nn.Conv2d(sum(channels), n_classes, kernel_size=1)
+        channels = sum(self.encoder.feature_info.channels())
+        # Standard HRNetV2 FCNHead: 1x1 Conv + BN + ReLU + Dropout2d + 1x1 classifier.
+        self.seg_head = nn.Sequential(
+            nn.Conv2d(channels, channels, kernel_size=1, bias=False),
+            nn.BatchNorm2d(channels),
+            nn.ReLU(inplace=True),
+            nn.Dropout2d(0.1),
+            nn.Conv2d(channels, n_classes, kernel_size=1),
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         features = self.encoder(x)
