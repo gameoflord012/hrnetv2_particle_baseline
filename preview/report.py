@@ -31,6 +31,27 @@ def _params_m(val) -> str:
     return "0.00M" if val == 0 else f"{val / 1e6:.2f}M"
 
 
+def _duration(sec) -> str:
+    if sec is None:
+        return "n/a"
+    sec = float(sec)
+    if sec < 60.0:
+        return f"{sec:.1f}s"
+    mins, rem = divmod(sec, 60.0)
+    if mins < 60.0:
+        return f"{int(mins)}m {rem:04.1f}s"
+    hours, mins = divmod(mins, 60.0)
+    return f"{int(hours)}h {int(mins):02d}m {rem:04.1f}s"
+
+
+def _infer_speed(avg_ms, fps) -> str:
+    if avg_ms is None:
+        return "n/a"
+    if fps is None and avg_ms > 0:
+        fps = 1000.0 / avg_ms
+    return f"{avg_ms:.1f} ms ({fps:.1f} FPS)" if fps is not None else f"{avg_ms:.1f} ms"
+
+
 def _resolve_meta(model_key: str, summary: dict) -> dict:
     meta = MODEL_META.get(model_key) or {}
     return {
@@ -129,6 +150,15 @@ def load_run_record(run_dir: Path) -> dict:
     per_image = _per_image_native_stats(run_dir, config)
     img_ious = [r["iou"] for r in per_image]
 
+    avg_infer_ms = metrics.get("avg_infer_ms")
+    if avg_infer_ms is None:
+        avg_infer_ms = summary.get("avg_infer_ms")
+    fps = metrics.get("fps")
+    if fps is None:
+        fps = summary.get("fps")
+    if fps is None and avg_infer_ms and avg_infer_ms > 0:
+        fps = 1000.0 / avg_infer_ms
+
     return {
         "run_dir": str(run_dir),
         "run_name": run_dir.name,
@@ -146,6 +176,10 @@ def load_run_record(run_dir: Path) -> dict:
         "epochs_completed": summary.get("epochs_completed"),
         "best_epoch": summary.get("best_epoch"),
         "stop_reason": summary.get("stop_reason"),
+        "train_time_sec": summary.get("train_time_sec"),
+        "avg_epoch_sec": summary.get("avg_epoch_sec"),
+        "avg_infer_ms": avg_infer_ms,
+        "fps": fps,
         "particle_iou": metrics.get("particle_iou"),
         "particle_pa": metrics.get("particle_pa"),
         "particle_precision": metrics.get("particle_precision", derived["precision"]),
@@ -186,6 +220,8 @@ def generate_run_report(run_dir: Path) -> Path:
         f"| Input size / Batch size / LR | `{rec['size']}` / `{rec['batch_size']}` / `{rec['lr']}` |",
         f"| Split (seed / val%) | `{rec['seed']}` / `{rec['val_percent']}%` |",
         f"| Best epoch / Completed | `{rec['best_epoch']}` / `{rec['epochs_completed']}` (`{rec['stop_reason']}`) |",
+        f"| Training time (total / per epoch) | {_duration(rec['train_time_sec'])} / {_duration(rec['avg_epoch_sec'])} |",
+        f"| Inference latency (per val image) | {_infer_speed(rec['avg_infer_ms'], rec['fps'])} |",
         "",
         "## 2. Overall Validation Metrics (Global Pixel-Level)",
         "",
@@ -302,6 +338,10 @@ def generate_benchmark_report(run_dirs: list[Path], output_dir: Path) -> Path:
         "total_params",
         "trainable_params",
         "best_epoch",
+        "train_time_sec",
+        "avg_epoch_sec",
+        "avg_infer_ms",
+        "fps",
         "particle_iou",
         "particle_dice",
         "particle_precision",
@@ -332,8 +372,8 @@ def generate_benchmark_report(run_dirs: list[Path], output_dir: Path) -> Path:
         "",
         "## Summary Table (Sorted by Particle IoU)",
         "",
-        "| Model | Family | Params (Total / Train) | Particle IoU | Dice (F1) | Precision | Recall (PA) | 2-class mIoU | Per-Img IoU (Mean±Std) | Report |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Model | Family | Params (Total / Train) | Particle IoU | Dice (F1) | Precision | Recall (PA) | 2-class mIoU | Per-Img IoU (Mean±Std) | Train Time | Infer (ms / FPS) | Report |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in records:
         rel_report = Path(r["run_dir"]).resolve()
@@ -352,6 +392,7 @@ def generate_benchmark_report(run_dirs: list[Path], output_dir: Path) -> Path:
             f"**{_pct(r['particle_iou'])}** | {_pct(r['particle_dice'])} | "
             f"{_pct(r['particle_precision'])} | {_pct(r['particle_pa'])} | "
             f"{_pct(r['miou'])} | {per_img_str} | "
+            f"{_duration(r['train_time_sec'])} | {_infer_speed(r['avg_infer_ms'], r['fps'])} | "
             f"[REPORT.md]({report_link}) |"
         )
 

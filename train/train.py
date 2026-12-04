@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import random
 import sys
+import time
 
 import numpy as np
 from PIL import Image
@@ -78,13 +79,25 @@ def validate(model, loader, device):
     model.eval()
     cm = torch.zeros((NUM_CLASSES, NUM_CLASSES), dtype=torch.int64)
     losses = []
+    infer_ms = []
+    use_cuda = device.type == "cuda"
     for x, y, _ in loader:
         x, y = x.to(device), y.to(device)
+        if use_cuda:
+            torch.cuda.synchronize(device)
+        t0 = time.perf_counter()
         outputs = model(x)
+        preds = model.predict(outputs)
+        if use_cuda:
+            torch.cuda.synchronize(device)
+        infer_ms.append((time.perf_counter() - t0) * 1000.0 / max(1, x.shape[0]))
         losses.append(float(model.compute_val_loss(outputs, y, ignore_index=IGNORE_INDEX)))
-        accumulate_confmat(cm, model.predict(outputs), y)
+        accumulate_confmat(cm, preds, y)
     result = summarize(cm)
     result["val_ce"] = float(np.mean(losses))
+    avg_ms = float(np.mean(infer_ms)) if infer_ms else None
+    result["avg_infer_ms"] = avg_ms
+    result["fps"] = (1000.0 / avg_ms) if avg_ms and avg_ms > 0 else None
     return result
 
 
@@ -134,6 +147,8 @@ def main():
     (args.out / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
     best = -float("inf")
     best_epoch = None
+    best_infer_ms = None
+    best_fps = None
     stop_reason = "max_epochs"
     stopper = EarlyStopping(args.patience, args.min_delta)
     wait_limit = str(args.patience) if args.patience else "off"
@@ -144,6 +159,7 @@ def main():
         f"size={args.size} | batch={args.batch_size} | epochs={total_epochs} | patience={wait_limit}"
     )
 
+    train_start = time.perf_counter()
     history_path = args.out / "history.csv"
     with history_path.open("w", newline="") as f:
         writer = csv.writer(f)
@@ -157,6 +173,8 @@ def main():
             "miou",
             "mpa",
             "early_stop_wait",
+            "epoch_sec",
+            "avg_infer_ms",
         ])
         trainable_weights = [w for w in model.parameters() if w.requires_grad]
         optim = torch.optim.Adam(trainable_weights, lr=args.lr) if trainable_weights else None
@@ -179,6 +197,7 @@ def main():
         )
 
         for epoch_global in range(1, total_epochs + 1):
+            epoch_start = time.perf_counter()
             train_ce = model.train_epoch(
                 train_loader,
                 source,
@@ -191,6 +210,7 @@ def main():
 
             # Evaluate the model and update the learning-rate scheduler.
             scores = validate(model, val_loader, device)
+            epoch_sec = time.perf_counter() - epoch_start
             if scheduler is not None:
                 scheduler.step(scores["val_ce"])
             particle_iou = scores["particle_iou"]
@@ -206,6 +226,8 @@ def main():
                 scores["miou"],
                 scores["mpa"],
                 stopper.bad_epochs,
+                round(epoch_sec, 3),
+                round(scores["avg_infer_ms"], 3) if scores["avg_infer_ms"] is not None else "",
             ])
             f.flush()
 
@@ -214,6 +236,8 @@ def main():
             if is_best:
                 best = particle_iou
                 best_epoch = epoch_global
+                best_infer_ms = scores["avg_infer_ms"]
+                best_fps = scores["fps"]
                 torch.save({
                     "model_name": args.model,
                     "model": model.state_dict(),
@@ -230,17 +254,22 @@ def main():
 
             p_iou_str = f"{particle_iou:.4f}" if particle_iou is not None else "n/a"
             miou_str = f"{scores['miou']:.4f}" if scores["miou"] is not None else "n/a"
+            infer_str = f"{scores['avg_infer_ms']:.1f}ms" if scores["avg_infer_ms"] is not None else "n/a"
             mark = " *" if is_best else ""
             print(
                 f"[{epoch_global:03d}/{total_epochs:03d}] "
                 f"loss={train_ce:.4f} | val_loss={scores['val_ce']:.4f} | "
                 f"pIoU={p_iou_str} | mIoU={miou_str} | "
-                f"lr={lr_now:.1e} | wait={stopper.bad_epochs}/{wait_limit}{mark}"
+                f"lr={lr_now:.1e} | t={epoch_sec:.1f}s | infer={infer_str} | "
+                f"wait={stopper.bad_epochs}/{wait_limit}{mark}"
             )
             if should_stop:
                 stop_reason = "early_stopping"
                 print(f"[Stop] Early stopping at epoch {epoch_global} (best={best_epoch}, pIoU={best:.4f})")
                 break
+
+    train_time_sec = time.perf_counter() - train_start
+    avg_epoch_sec = train_time_sec / max(1, epoch_global)
 
     # Write a compact summary and standalone Markdown report for this run.
     summary = {
@@ -253,13 +282,21 @@ def main():
         "best_particle_iou": best,
         "total_params": total_params,
         "trainable_params": trainable_params,
+        "train_time_sec": round(train_time_sec, 2),
+        "avg_epoch_sec": round(avg_epoch_sec, 2),
+        "avg_infer_ms": round(best_infer_ms, 3) if best_infer_ms is not None else None,
+        "fps": round(best_fps, 2) if best_fps is not None else None,
         "patience": args.patience,
         "min_delta": args.min_delta,
         "early_stop_wait": stopper.bad_epochs,
     }
     (args.out / "training_summary.json").write_text(json.dumps(summary, indent=2))
     report_path = generate_run_report(args.out)
-    print(f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | report={report_path}")
+    infer_done = f"{best_infer_ms:.1f}ms ({best_fps:.1f} FPS)" if best_infer_ms is not None and best_fps is not None else "n/a"
+    print(
+        f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | "
+        f"time={train_time_sec:.1f}s ({avg_epoch_sec:.1f}s/ep) | infer={infer_done} | report={report_path}"
+    )
 
 
 if __name__ == "__main__":
