@@ -119,7 +119,8 @@ def main():
 
     # Build the selected 2-class segmentation model and move it to the selected device.
     model = build_model(args.model, NUM_CLASSES).to(device)
-    model.freeze_encoder(True)
+    model.freeze_encoder(args.freeze_encoder)
+    stage_name = "freeze" if args.freeze_encoder else "unfreeze"
     total_params, trainable_params = model.count_parameters()
     meta = MODEL_META.get(args.model, {"display_name": args.model, "family": "Segmentation Model"})
 
@@ -136,11 +137,13 @@ def main():
     stop_reason = "max_epochs"
     stopper = EarlyStopping(args.patience, args.min_delta)
     wait_limit = str(args.patience) if args.patience else "off"
+    total_epochs = model.resolve_epochs(args.epochs)
     print(
-        f"[Init] model={args.model} ({total_params/1e6:.2f}M, train={trainable_params/1e6:.2f}M) | "
+        f"[Init] model={args.model} ({total_params/1e6:.2f}M, train={trainable_params/1e6:.2f}M, {stage_name}) | "
         f"device={device} | data={len(source.image_ids)} (train={len(train_ids)}, val={len(val_ids)}) | "
-        f"size={args.size} | batch={args.batch_size} | epochs={args.epochs} | patience={wait_limit}"
+        f"size={args.size} | batch={args.batch_size} | epochs={total_epochs} | patience={wait_limit}"
     )
+
     history_path = args.out / "history.csv"
     with history_path.open("w", newline="") as f:
         writer = csv.writer(f)
@@ -155,50 +158,47 @@ def main():
             "mpa",
             "early_stop_wait",
         ])
-        optim = torch.optim.Adam([w for w in model.parameters() if w.requires_grad], lr=args.lr)
-        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-            optim,
-            mode="min",
-            factor=args.scheduler_factor,
-            patience=args.scheduler_patience,
+        trainable_weights = [w for w in model.parameters() if w.requires_grad]
+        optim = torch.optim.Adam(trainable_weights, lr=args.lr) if trainable_weights else None
+        scheduler = (
+            torch.optim.lr_scheduler.ReduceLROnPlateau(
+                optim,
+                mode="min",
+                factor=args.scheduler_factor,
+                patience=args.scheduler_patience,
+            )
+            if optim is not None
+            else None
         )
         train_loader = DataLoader(
             train_ds,
             batch_size=args.batch_size,
             shuffle=True,
             num_workers=args.workers,
-            drop_last=False,
+            drop_last=args.batch_size > 1 and len(train_ds) > args.batch_size,
         )
 
-        for epoch_global in range(1, args.epochs + 1):
-            model.train()
-            model.encoder.eval()
-            losses = []
-
-            # Run forward and backward passes for each training batch.
-            for batch_i, (x, y, _) in enumerate(train_loader):
-                if args.max_train_batches and batch_i >= args.max_train_batches:
-                    break
-                x, y = x.to(device), y.to(device)
-                optim.zero_grad(set_to_none=True)
-                outputs = model(x)
-                loss = model.compute_loss(outputs, y, ignore_index=IGNORE_INDEX)
-                if not torch.isfinite(loss):
-                    raise ValueError("Nonfinite loss; check that training masks contain valid labeled pixels")
-                loss.backward()
-                optim.step()
-                losses.append(loss.item())
+        for epoch_global in range(1, total_epochs + 1):
+            train_ce = model.train_epoch(
+                train_loader,
+                source,
+                train_ids,
+                device,
+                optim,
+                ignore_index=IGNORE_INDEX,
+                max_batches=args.max_train_batches,
+            )
 
             # Evaluate the model and update the learning-rate scheduler.
             scores = validate(model, val_loader, device)
-            scheduler.step(scores["val_ce"])
+            if scheduler is not None:
+                scheduler.step(scores["val_ce"])
             particle_iou = scores["particle_iou"]
             should_stop = stopper.update(particle_iou)
-            train_ce = float(np.mean(losses))
-            lr_now = optim.param_groups[0]["lr"]
+            lr_now = optim.param_groups[0]["lr"] if optim is not None else 0.0
             writer.writerow([
                 epoch_global,
-                "freeze",
+                stage_name,
                 train_ce,
                 scores["val_ce"],
                 particle_iou,
@@ -232,7 +232,7 @@ def main():
             miou_str = f"{scores['miou']:.4f}" if scores["miou"] is not None else "n/a"
             mark = " *" if is_best else ""
             print(
-                f"[{epoch_global:03d}/{args.epochs:03d}] "
+                f"[{epoch_global:03d}/{total_epochs:03d}] "
                 f"loss={train_ce:.4f} | val_loss={scores['val_ce']:.4f} | "
                 f"pIoU={p_iou_str} | mIoU={miou_str} | "
                 f"lr={lr_now:.1e} | wait={stopper.bad_epochs}/{wait_limit}{mark}"

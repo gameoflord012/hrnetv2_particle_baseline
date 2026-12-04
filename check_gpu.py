@@ -31,18 +31,20 @@ def main():
 
     # Create 2-class model without ImageNet weights, move it to the GPU, and enable training mode.
     model = build_model(args.model, NUM_CLASSES, imagenet_pretrained=False).cuda().train()
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    optimizer = torch.optim.Adam(trainable, lr=args.lr) if trainable else None
 
     # Start timing immediately before the forward pass.
     start = time.perf_counter()
 
-    # Forward produces model outputs; model computes its own cost; Adam performs one update.
+    # Forward produces model outputs; model computes its own cost; Adam performs one update if trainable.
     outputs = model(x.unsqueeze(0).cuda())
     loss = model.compute_loss(outputs, y.unsqueeze(0).cuda(), ignore_index=IGNORE_INDEX)
     if not torch.isfinite(loss):
         raise ValueError('Nonfinite loss')
-    loss.backward()
-    optimizer.step()
+    if optimizer is not None:
+        loss.backward()
+        optimizer.step()
 
     # Doi GPU hoan tat tat ca phep tinh truoc khi cong do thoi gian va bo nho.
     torch.cuda.synchronize()

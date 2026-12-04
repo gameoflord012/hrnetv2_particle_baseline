@@ -13,9 +13,10 @@ TRAIN = {
     "size": 640,
     "seed": 42,
     "val_percent": 20.0,  # Validation percentage; train uses the remaining 80%.
-    "epochs": 100,
+    "epochs": 200,
     "batch_size": 4,
     "lr": 1e-4,
+    "freeze_encoder": False,
     "workers": 0,
     "max_train_batches": 0,  # 0 = all batches; positive values are for smoke tests.
     "patience": 10,  # Freeze epochs without a new best validation Particle IoU before stopping.

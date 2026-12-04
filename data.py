@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import hashlib
 import random
+import cv2
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -40,44 +41,58 @@ def resize_letterbox(img: Image.Image, mask: Image.Image, size: int):
     return out_img, out_mask
 
 
-def random_scale_crop(img: Image.Image, mask: Image.Image, scale_range=(0.85, 1.15)):
-    """Apply aspect-preserving random zoom-in (crop) or zoom-out (pad with ignore)."""
-    scale = random.uniform(*scale_range)
-    if abs(scale - 1.0) < 1e-3:
-        return img, mask
-    w, h = img.size
-    if scale > 1.0:
-        crop_w = max(1, min(w, round(w / scale)))
-        crop_h = max(1, min(h, round(h / scale)))
-        x0 = random.randint(0, w - crop_w)
-        y0 = random.randint(0, h - crop_h)
-        box = (x0, y0, x0 + crop_w, y0 + crop_h)
-        return img.crop(box), mask.crop(box)
+def random_rotate_scale(
+    img: Image.Image,
+    mask: Image.Image,
+    angle_range: tuple[float, float] = (-45.0, 45.0),
+    scale_range: tuple[float, float] = (0.85, 1.15),
+):
+    """Apply single-pass affine rotation + scale to avoid double interpolation.
 
-    new_w = max(1, min(w, round(w * scale)))
-    new_h = max(1, min(h, round(h * scale)))
-    resized_img = img.resize((new_w, new_h), resample=Image.Resampling.BILINEAR)
-    resized_mask = mask.resize((new_w, new_h), resample=Image.Resampling.NEAREST)
-    out_img = Image.new("RGB", (w, h), (0, 0, 0))
-    out_mask = Image.new("L", (w, h), IGNORE_INDEX)
-    x0 = random.randint(0, w - new_w)
-    y0 = random.randint(0, h - new_h)
-    out_img.paste(resized_img, (x0, y0))
-    out_mask.paste(resized_mask, (x0, y0))
-    return out_img, out_mask
+    Image borders use reflection to avoid harsh artificial black edges; mask
+    borders are filled with IGNORE_INDEX (255) using nearest-neighbor sampling.
+    """
+    angle = random.uniform(*angle_range)
+    scale = random.uniform(*scale_range)
+    if abs(angle) < 1e-3 and abs(scale - 1.0) < 1e-3:
+        return img, mask
+
+    img_np = np.asarray(img)
+    mask_np = np.asarray(mask)
+    h, w = mask_np.shape[:2]
+    center = ((w - 1) * 0.5, (h - 1) * 0.5)
+    matrix = cv2.getRotationMatrix2D(center, angle, scale)
+
+    warped_img = cv2.warpAffine(
+        img_np,
+        matrix,
+        (w, h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+    warped_mask = cv2.warpAffine(
+        mask_np,
+        matrix,
+        (w, h),
+        flags=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=int(IGNORE_INDEX),
+    )
+    return Image.fromarray(warped_img, mode="RGB"), Image.fromarray(warped_mask, mode="L")
 
 
 def augment_variant(img: Image.Image, mask: Image.Image, n: int):
-    """Apply clean photometric jitter, full D4 geometry, and mild scale/crop before letterboxing.
+    """Apply photometric jitter, full 360-degree rotation, H/V flips, and mild scaling.
 
     Variant 0 returns the unaugmented original; variants 1..8 sample fresh random
-    augmentations each epoch. Photometric jitter runs first so it never sees
-    black padding introduced by zoom-out or letterboxing.
+    augmentations each epoch. Photometric jitter runs first on clean pixels, then
+    90-degree multiples + random [-45, +45] affine rotation cover the full circle
+    with minimal corner loss on rectangular images.
     """
     if n == 0:
         return img, mask
 
-    # 1) Bidirectional photometric jitter on clean image pixels (before any padding).
+    # 1) Bidirectional photometric jitter on clean image pixels (before any border fill).
     if random.random() < 0.8:
         img = ImageEnhance.Brightness(img).enhance(random.uniform(0.80, 1.20))
     if random.random() < 0.8:
@@ -87,7 +102,7 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int):
     if random.random() < 0.8:
         img = ImageEnhance.Sharpness(img).enhance(random.uniform(0.70, 1.40))
 
-    # 2) Full 8-way square symmetry: random 0/90/180/270 rotation + random H/V flips.
+    # 2) Lossless 90-degree multiples + H/V flips.
     rot = random.choice((
         None,
         Image.Transpose.ROTATE_90,
@@ -104,9 +119,15 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int):
         img = ImageOps.flip(img)
         mask = ImageOps.flip(mask)
 
-    # 3) Mild aspect-preserving random zoom-in / zoom-out.
-    if random.random() < 0.5:
-        img, mask = random_scale_crop(img, mask, scale_range=(0.85, 1.15))
+    # 3) Single-pass affine: arbitrary angle in [-45, +45] (completing 0-360 deg)
+    #    combined with mild random zoom-in/zoom-out.
+    scale_range = (0.85, 1.15) if random.random() < 0.5 else (1.0, 1.0)
+    img, mask = random_rotate_scale(
+        img,
+        mask,
+        angle_range=(-45.0, 45.0),
+        scale_range=scale_range,
+    )
 
     return img, mask
 

@@ -16,13 +16,19 @@ from models.base import (
 
 # Import built-in model modules so their @register_model decorators execute.
 import models.hrnet_w32  # noqa: F401
+import models.psp_resnet50_os8  # noqa: F401
+import models.otsu_classical  # noqa: F401
 from models.hrnet_w32 import HRNetW32Seg
+from models.otsu_classical import OtsuClassicalSeg
+from models.psp_resnet50_os8 import PSPResNet50OS8Seg
 
 __all__ = [
     "BaseSegModel",
     "HRNetW32Seg",
     "MODEL_META",
     "MODEL_REGISTRY",
+    "OtsuClassicalSeg",
+    "PSPResNet50OS8Seg",
     "build_model",
     "list_models",
     "register_model",

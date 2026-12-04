@@ -37,7 +37,42 @@ class BaseSegModel(ABC, nn.Module):
     def predict(self, outputs) -> torch.Tensor:
         """Decode forward outputs into integer class mask (B, H, W) with values in {0, 1}."""
 
+    def resolve_epochs(self, requested_epochs: int) -> int:
+        """Number of epochs to run; non-iterative models can override to return 1."""
+        return requested_epochs
+
+    def train_epoch(
+        self,
+        train_loader,
+        source,
+        train_ids,
+        device: torch.device,
+        optimizer,
+        *,
+        ignore_index: int = 255,
+        max_batches: int = 0,
+    ) -> float:
+        """Run one standard gradient training epoch; non-gradient models override this hook."""
+        self.train()
+        if getattr(self, "_encoder_frozen", False):
+            self.encoder.eval()
+        losses = []
+        for batch_i, (x, y, _) in enumerate(train_loader):
+            if max_batches and batch_i >= max_batches:
+                break
+            x, y = x.to(device), y.to(device)
+            optimizer.zero_grad(set_to_none=True)
+            outputs = self(x)
+            loss = self.compute_loss(outputs, y, ignore_index=ignore_index)
+            if not torch.isfinite(loss):
+                raise ValueError("Nonfinite loss; check that training masks contain valid labeled pixels")
+            loss.backward()
+            optimizer.step()
+            losses.append(loss.item())
+        return float(sum(losses) / max(1, len(losses)))
+
     def freeze_encoder(self, freeze: bool) -> None:
+        self._encoder_frozen = bool(freeze)
         for param in self.encoder.parameters():
             param.requires_grad_(not freeze)
         if freeze:

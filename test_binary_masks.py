@@ -17,7 +17,7 @@ from data import (
     PARTICLE_VALUE,
     ParticleDataset,
     augment_variant,
-    random_scale_crop,
+    random_rotate_scale,
 )
 from preview.metrics import accumulate_confmat, prediction_to_binary_mask, summarize
 from train.split_utils import make_split as make_id_split
@@ -79,20 +79,27 @@ class BinaryMaskTests(unittest.TestCase):
         self.assertIs(img0, img)
         self.assertIs(mask0, mask)
 
-        # Zoom-in (crop) keeps aspect ratio and valid labels only.
-        zi_img, zi_mask = random_scale_crop(img, mask, scale_range=(1.10, 1.15))
-        self.assertLess(zi_img.size[0], 40)
-        self.assertLess(zi_img.size[1], 30)
-        self.assertEqual(zi_img.size, zi_mask.size)
-        self.assertTrue(set(np.unique(np.asarray(zi_mask)).tolist()).issubset({0, 1}))
+        # Arbitrary-angle rotation fills exposed corners with IGNORE_INDEX (255) and keeps labels valid.
+        rot_img, rot_mask = random_rotate_scale(img, mask, angle_range=(25.0, 35.0), scale_range=(1.0, 1.0))
+        self.assertEqual(rot_img.size, (40, 30))
+        self.assertEqual(rot_mask.size, (40, 30))
+        rot_vals = set(np.unique(np.asarray(rot_mask)).tolist())
+        self.assertIn(IGNORE_INDEX, rot_vals)
+        self.assertTrue(rot_vals.issubset({0, 1, IGNORE_INDEX}))
 
-        # Zoom-out pads with IGNORE_INDEX (255) and preserves dimensions.
-        zo_img, zo_mask = random_scale_crop(img, mask, scale_range=(0.85, 0.90))
+        # Zoom-out + rotation keeps dimensions and valid labels with IGNORE_INDEX border.
+        zo_img, zo_mask = random_rotate_scale(img, mask, angle_range=(-15.0, 15.0), scale_range=(0.85, 0.90))
         self.assertEqual(zo_img.size, (40, 30))
         self.assertEqual(zo_mask.size, (40, 30))
         zo_vals = set(np.unique(np.asarray(zo_mask)).tolist())
         self.assertIn(IGNORE_INDEX, zo_vals)
         self.assertTrue(zo_vals.issubset({0, 1, IGNORE_INDEX}))
+
+        # Zoom-in without rotation stays inside valid image region with no stray labels.
+        zi_img, zi_mask = random_rotate_scale(img, mask, angle_range=(0.0, 0.0), scale_range=(1.10, 1.15))
+        self.assertEqual(zi_img.size, (40, 30))
+        self.assertEqual(zi_mask.size, (40, 30))
+        self.assertTrue(set(np.unique(np.asarray(zi_mask)).tolist()).issubset({0, 1}))
 
         # Repeated random augmentations stay valid.
         for _ in range(20):
