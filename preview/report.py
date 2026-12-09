@@ -52,6 +52,18 @@ def _infer_speed(avg_ms, fps) -> str:
     return f"{avg_ms:.1f} ms ({fps:.1f} FPS)" if fps is not None else f"{avg_ms:.1f} ms"
 
 
+def _gflops(val) -> str:
+    return f"{val:.2f}" if val is not None else "n/a"
+
+
+def _vram_pair(infer_mb, train_mb, train_note=None) -> str:
+    if infer_mb is None and train_mb is None and not train_note:
+        return "n/a"
+    inf_str = f"{infer_mb:.0f}" if infer_mb is not None else "n/a"
+    tr_str = train_note if train_note else (f"{train_mb:.0f}" if train_mb is not None else "n/a")
+    return f"{inf_str} / {tr_str} MiB"
+
+
 def _resolve_meta(model_key: str, summary: dict) -> dict:
     meta = MODEL_META.get(model_key) or {}
     return {
@@ -173,6 +185,10 @@ def load_run_record(run_dir: Path) -> dict:
         "val_percent": config.get("val_percent"),
         "total_params": summary.get("total_params"),
         "trainable_params": summary.get("trainable_params"),
+        "gflops": summary.get("gflops"),
+        "peak_vram_infer_mb": summary.get("peak_vram_infer_mb"),
+        "peak_vram_train_mb": summary.get("peak_vram_train_mb"),
+        "train_vram_note": summary.get("train_vram_note"),
         "epochs_completed": summary.get("epochs_completed"),
         "best_epoch": summary.get("best_epoch"),
         "stop_reason": summary.get("stop_reason"),
@@ -217,6 +233,8 @@ def generate_run_report(run_dir: Path) -> Path:
         f"| Architecture family | {rec['family']} |",
         f"| Backbone | `{rec['backbone']}` |",
         f"| Total / Trainable params | {_params_m(rec['total_params'])} / {_params_m(rec['trainable_params'])} |",
+        f"| Compute (GFLOPs @ b=1) | {_gflops(rec['gflops'])} |",
+        f"| Peak VRAM (Infer / Train) | {_vram_pair(rec['peak_vram_infer_mb'], rec['peak_vram_train_mb'], rec['train_vram_note'])} |",
         f"| Input size / Batch size / LR | `{rec['size']}` / `{rec['batch_size']}` / `{rec['lr']}` |",
         f"| Split (seed / val%) | `{rec['seed']}` / `{rec['val_percent']}%` |",
         f"| Best epoch / Completed | `{rec['best_epoch']}` / `{rec['epochs_completed']}` (`{rec['stop_reason']}`) |",
@@ -337,6 +355,9 @@ def generate_benchmark_report(run_dirs: list[Path], output_dir: Path) -> Path:
         "size",
         "total_params",
         "trainable_params",
+        "gflops",
+        "peak_vram_infer_mb",
+        "peak_vram_train_mb",
         "best_epoch",
         "train_time_sec",
         "avg_epoch_sec",
@@ -372,8 +393,8 @@ def generate_benchmark_report(run_dirs: list[Path], output_dir: Path) -> Path:
         "",
         "## Summary Table (Sorted by Particle IoU)",
         "",
-        "| Model | Family | Params (Total / Train) | Particle IoU | Dice (F1) | Precision | Recall (PA) | 2-class mIoU | Per-Img IoU (Mean±Std) | Train Time | Infer (ms / FPS) | Report |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Model | Family | Params (Total / Train) | GFLOPs | Peak VRAM (Inf/Tr) | Particle IoU | Dice (F1) | Precision | Recall (PA) | 2-class mIoU | Per-Img IoU (Mean±Std) | Train Time | Infer (ms / FPS) | Report |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in records:
         rel_report = Path(r["run_dir"]).resolve()
@@ -389,6 +410,7 @@ def generate_benchmark_report(run_dirs: list[Path], output_dir: Path) -> Path:
         lines.append(
             f"| **{r['display_name']}** | {r['family']} | "
             f"{_params_m(r['total_params'])} / {_params_m(r['trainable_params'])} | "
+            f"{_gflops(r['gflops'])} | {_vram_pair(r['peak_vram_infer_mb'], r['peak_vram_train_mb'], r['train_vram_note'])} | "
             f"**{_pct(r['particle_iou'])}** | {_pct(r['particle_dice'])} | "
             f"{_pct(r['particle_precision'])} | {_pct(r['particle_pa'])} | "
             f"{_pct(r['miou'])} | {per_img_str} | "

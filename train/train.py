@@ -138,6 +138,7 @@ def main():
     meta = MODEL_META.get(args.model, {"display_name": args.model, "family": "Segmentation Model"})
 
     # Verify that the decoded prediction has the correct spatial shape before training.
+    model.eval()
     with torch.no_grad():
         sample_out = model(torch.zeros((1, 3, args.size, args.size), device=device))
         sample_pred = model.predict(sample_out)

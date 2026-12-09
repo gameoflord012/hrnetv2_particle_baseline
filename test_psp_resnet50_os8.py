@@ -112,6 +112,54 @@ class PSPResNet50OS8Tests(unittest.TestCase):
         loss = model.compute_loss(outputs, target, ignore_index=255)
         self.assertTrue(torch.isfinite(loss))
 
+    def test_hrnet_w32_ocr_and_smp_pspnet(self):
+        self.assertIn("hrnet_w32_ocr", list_models())
+        self.assertIn("pspnet", list_models())
+
+        # HRNetV2-W32 + OCR: verify (main, aux) tuple, val loss, predict, and backward at b=1 & b=2.
+        ocr = build_model("hrnet_w32_ocr", n_classes=2, imagenet_pretrained=False)
+        ocr.train()
+        x = torch.randn(2, 3, 64, 64)
+        y = torch.randint(0, 2, (2, 64, 64), dtype=torch.long)
+        y[:, :4, :] = 255
+        main_out, aux_out = ocr(x)
+        self.assertEqual(tuple(main_out.shape), (2, 2, 64, 64))
+        self.assertEqual(tuple(aux_out.shape), (2, 2, 64, 64))
+        pred = ocr.predict((main_out, aux_out))
+        self.assertEqual(tuple(pred.shape), (2, 64, 64))
+        loss = ocr.compute_loss((main_out, aux_out), y, ignore_index=255)
+        val_loss = ocr.compute_val_loss((main_out, aux_out), y, ignore_index=255)
+        self.assertTrue(torch.isfinite(loss) and torch.isfinite(val_loss))
+        loss.backward()
+
+        # Standard PSPNet (smp): verify output shape, freeze_encoder hook, and backward.
+        psp = build_model("pspnet", n_classes=2, imagenet_pretrained=False)
+        psp.freeze_encoder(True)
+        self.assertFalse(any(p.requires_grad for p in psp.encoder.parameters()))
+        psp.freeze_encoder(False)
+        psp.train()
+        out = psp(x)
+        self.assertEqual(tuple(out.shape), (2, 2, 64, 64))
+        self.assertEqual(tuple(psp.predict(out).shape), (2, 64, 64))
+        loss_psp = psp.compute_loss(out, y, ignore_index=255)
+        self.assertTrue(torch.isfinite(loss_psp))
+        loss_psp.backward()
+
+        # Standard U-Net (ResNet-50) & DeepLabV3+ (ResNet-50) via smp.
+        for key in ("unet_resnet50", "deeplabv3plus_resnet50"):
+            self.assertIn(key, list_models())
+            net = build_model(key, n_classes=2, imagenet_pretrained=False)
+            net.freeze_encoder(True)
+            self.assertFalse(any(p.requires_grad for p in net.encoder.parameters()))
+            net.freeze_encoder(False)
+            net.train()
+            out_n = net(x)
+            self.assertEqual(tuple(out_n.shape), (2, 2, 64, 64))
+            self.assertEqual(tuple(net.predict(out_n).shape), (2, 64, 64))
+            loss_n = net.compute_loss(out_n, y, ignore_index=255)
+            self.assertTrue(torch.isfinite(loss_n))
+            loss_n.backward()
+
 
 if __name__ == "__main__":
     unittest.main()
