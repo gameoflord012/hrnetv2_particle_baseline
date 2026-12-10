@@ -115,8 +115,18 @@ def main():
     train_ids, val_ids = make_split(source, args.out, args.seed, args.val_percent)
 
     # Apply augmentation only to training data; keep validation data unchanged.
-    train_ds = ParticleDataset(source, train_ids, args.size, augment=True)
+    train_ds = ParticleDataset(source, train_ids, args.size, augment=True, aug_mode=args.aug_mode)
     val_ds = ParticleDataset(source, val_ids, args.size, augment=False)
+    train_clean_loader = (
+        DataLoader(
+            ParticleDataset(source, train_ids, args.size, augment=False),
+            batch_size=1,
+            shuffle=False,
+            num_workers=args.workers,
+        )
+        if args.eval_train_clean
+        else None
+    )
 
     # Ensure both Background (0) and Particle (255 -> index 1) exist in validation.
     present = set()
@@ -150,12 +160,17 @@ def main():
     best_epoch = None
     best_infer_ms = None
     best_fps = None
+    best_train_clean_iou = None
+    best_overfit_gap = None
+    final_val_iou = None
+    final_train_clean_iou = None
+    final_overfit_gap = None
     stop_reason = "max_epochs"
     stopper = EarlyStopping(args.patience, args.min_delta)
     wait_limit = str(args.patience) if args.patience else "off"
     total_epochs = model.resolve_epochs(args.epochs)
     print(
-        f"[Init] model={args.model} ({total_params/1e6:.2f}M, train={trainable_params/1e6:.2f}M, {stage_name}) | "
+        f"[Init] model={args.model} ({total_params/1e6:.2f}M, train={trainable_params/1e6:.2f}M, {stage_name}, aug={args.aug_mode}) | "
         f"device={device} | data={len(source.image_ids)} (train={len(train_ids)}, val={len(val_ids)}) | "
         f"size={args.size} | batch={args.batch_size} | epochs={total_epochs} | patience={wait_limit}"
     )
@@ -176,6 +191,9 @@ def main():
             "early_stop_wait",
             "epoch_sec",
             "avg_infer_ms",
+            "train_clean_ce",
+            "train_clean_iou",
+            "overfit_gap",
         ])
         trainable_weights = [w for w in model.parameters() if w.requires_grad]
         optim = torch.optim.Adam(trainable_weights, lr=args.lr) if trainable_weights else None
@@ -211,10 +229,22 @@ def main():
 
             # Evaluate the model and update the learning-rate scheduler.
             scores = validate(model, val_loader, device)
+            train_clean_ce = None
+            train_clean_iou = None
+            overfit_gap = None
+            if train_clean_loader is not None:
+                tc_scores = validate(model, train_clean_loader, device)
+                train_clean_ce = tc_scores["val_ce"]
+                train_clean_iou = tc_scores["particle_iou"]
+                if train_clean_iou is not None and scores["particle_iou"] is not None:
+                    overfit_gap = train_clean_iou - scores["particle_iou"]
             epoch_sec = time.perf_counter() - epoch_start
             if scheduler is not None:
                 scheduler.step(scores["val_ce"])
             particle_iou = scores["particle_iou"]
+            final_val_iou = particle_iou
+            final_train_clean_iou = train_clean_iou
+            final_overfit_gap = overfit_gap
             should_stop = stopper.update(particle_iou)
             lr_now = optim.param_groups[0]["lr"] if optim is not None else 0.0
             writer.writerow([
@@ -229,6 +259,9 @@ def main():
                 stopper.bad_epochs,
                 round(epoch_sec, 3),
                 round(scores["avg_infer_ms"], 3) if scores["avg_infer_ms"] is not None else "",
+                round(train_clean_ce, 6) if train_clean_ce is not None else "",
+                round(train_clean_iou, 6) if train_clean_iou is not None else "",
+                round(overfit_gap, 6) if overfit_gap is not None else "",
             ])
             f.flush()
 
@@ -239,6 +272,8 @@ def main():
                 best_epoch = epoch_global
                 best_infer_ms = scores["avg_infer_ms"]
                 best_fps = scores["fps"]
+                best_train_clean_iou = train_clean_iou
+                best_overfit_gap = overfit_gap
                 torch.save({
                     "model_name": args.model,
                     "model": model.state_dict(),
@@ -256,11 +291,16 @@ def main():
             p_iou_str = f"{particle_iou:.4f}" if particle_iou is not None else "n/a"
             miou_str = f"{scores['miou']:.4f}" if scores["miou"] is not None else "n/a"
             infer_str = f"{scores['avg_infer_ms']:.1f}ms" if scores["avg_infer_ms"] is not None else "n/a"
+            tc_str = (
+                f" | tcIoU={train_clean_iou:.4f} | gap={overfit_gap:+.4f}"
+                if train_clean_iou is not None and overfit_gap is not None
+                else ""
+            )
             mark = " *" if is_best else ""
             print(
                 f"[{epoch_global:03d}/{total_epochs:03d}] "
                 f"loss={train_ce:.4f} | val_loss={scores['val_ce']:.4f} | "
-                f"pIoU={p_iou_str} | mIoU={miou_str} | "
+                f"pIoU={p_iou_str} | mIoU={miou_str}{tc_str} | "
                 f"lr={lr_now:.1e} | t={epoch_sec:.1f}s | infer={infer_str} | "
                 f"wait={stopper.bad_epochs}/{wait_limit}{mark}"
             )
@@ -277,10 +317,17 @@ def main():
         "model": args.model,
         "display_name": meta["display_name"],
         "family": meta["family"],
+        "aug_mode": args.aug_mode,
         "stop_reason": stop_reason,
         "epochs_completed": epoch_global,
         "best_epoch": best_epoch,
         "best_particle_iou": best,
+        "final_particle_iou": final_val_iou,
+        "val_drop_after_best": (best - final_val_iou) if (final_val_iou is not None and best > -float("inf")) else None,
+        "best_train_clean_iou": best_train_clean_iou,
+        "best_overfit_gap": best_overfit_gap,
+        "final_train_clean_iou": final_train_clean_iou,
+        "final_overfit_gap": final_overfit_gap,
         "total_params": total_params,
         "trainable_params": trainable_params,
         "train_time_sec": round(train_time_sec, 2),

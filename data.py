@@ -45,7 +45,7 @@ def random_rotate_scale(
     img: Image.Image,
     mask: Image.Image,
     angle_range: tuple[float, float] = (-45.0, 45.0),
-    scale_range: tuple[float, float] = (0.85, 1.15),
+    scale_range: tuple[float, float] = (0.5, 2.0),
 ):
     """Apply single-pass affine rotation + scale to avoid double interpolation.
 
@@ -81,14 +81,44 @@ def random_rotate_scale(
     return Image.fromarray(warped_img, mode="RGB"), Image.fromarray(warped_mask, mode="L")
 
 
-def augment_variant(img: Image.Image, mask: Image.Image, n: int):
-    """Apply photometric jitter, full 360-degree rotation, H/V flips, and mild scaling.
+AUG_MODES = ("random", "fixed9")
 
-    Variant 0 returns the unaugmented original; variants 1..8 sample fresh random
-    augmentations each epoch. Photometric jitter runs first on clean pixels, then
-    90-degree multiples + random [-45, +45] affine rotation cover the full circle
-    with minimal corner loss on rectangular images.
+
+def fixed9_variant(img: Image.Image, mask: Image.Image, n: int):
+    """Apply one of 9 deterministic independent augmentations (0=orig, 1..8 fixed ops)."""
+    if n == 0:
+        return img, mask
+    if n == 1:
+        return ImageOps.mirror(img), ImageOps.mirror(mask)
+    if n == 2:
+        return ImageOps.flip(img), ImageOps.flip(mask)
+    if n == 3:
+        return img.transpose(Image.Transpose.ROTATE_90), mask.transpose(Image.Transpose.ROTATE_90)
+    if n == 4:
+        return img.transpose(Image.Transpose.ROTATE_180), mask.transpose(Image.Transpose.ROTATE_180)
+    if n == 5:
+        return img.transpose(Image.Transpose.ROTATE_270), mask.transpose(Image.Transpose.ROTATE_270)
+    if n == 6:
+        return ImageEnhance.Brightness(img).enhance(1.20), mask
+    if n == 7:
+        return ImageEnhance.Contrast(img).enhance(1.20), mask
+    if n == 8:
+        return ImageEnhance.Sharpness(img).enhance(1.30), mask
+    raise ValueError(f"Expected variant index in 0..8, got {n}")
+
+
+def augment_variant(img: Image.Image, mask: Image.Image, n: int, aug_mode: str = "random"):
+    """Apply either stochastic (`random`) or deterministic 9-way (`fixed9`) augmentation.
+
+    Variant 0 always returns the unaugmented original. In `random` mode, variants
+    1..8 sample fresh photometric jitter, full 360-degree rotation, H/V flips, and
+    random scale each epoch. In `fixed9` mode, variants 1..8 apply 8 fixed single
+    operations identically every epoch (for overfitting ablation studies).
     """
+    if aug_mode == "fixed9":
+        return fixed9_variant(img, mask, n)
+    if aug_mode != "random":
+        raise ValueError(f"Unknown aug_mode={aug_mode!r}; expected one of {AUG_MODES}")
     if n == 0:
         return img, mask
 
@@ -120,8 +150,8 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int):
         mask = ImageOps.flip(mask)
 
     # 3) Single-pass affine: arbitrary angle in [-45, +45] (completing 0-360 deg)
-    #    combined with mild random zoom-in/zoom-out.
-    scale_range = (0.85, 1.15) if random.random() < 0.5 else (1.0, 1.0)
+    #    combined with random zoom-in/zoom-out (0.5x to 2.0x).
+    scale_range = (0.5, 2.0) if random.random() < 0.5 else (1.0, 1.0)
     img, mask = random_rotate_scale(
         img,
         mask,
@@ -195,11 +225,14 @@ class BinaryMaskSource:
 
 
 class ParticleDataset(Dataset):
-    def __init__(self, source, image_ids=None, size=640, augment=False):
+    def __init__(self, source, image_ids=None, size=640, augment=False, aug_mode="random"):
+        if aug_mode not in AUG_MODES:
+            raise ValueError(f"Unknown aug_mode={aug_mode!r}; expected one of {AUG_MODES}")
         self.source = source
         self.image_ids = list(source.image_ids if image_ids is None else image_ids)
         self.size = size
         self.augment = augment
+        self.aug_mode = aug_mode
         self.img_files = source.img_files
         if size <= 0 or not set(self.image_ids).issubset(source.image_ids):
             raise ValueError("Invalid image IDs or input size")
@@ -218,7 +251,7 @@ class ParticleDataset(Dataset):
         if img.size != mask.size:
             raise ValueError(f"Image/mask size mismatch: {stem}")
         if self.augment:
-            img, mask = augment_variant(img, mask, n)
+            img, mask = augment_variant(img, mask, n, aug_mode=self.aug_mode)
         img, mask = resize_letterbox(img, mask, self.size)
         image = np.asarray(img, dtype=np.float32) / 255.0
         label = np.asarray(mask, dtype=np.int64).copy()

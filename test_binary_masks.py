@@ -108,6 +108,15 @@ class BinaryMaskTests(unittest.TestCase):
             vals = set(np.unique(np.asarray(aug_mask)).tolist())
             self.assertTrue(vals.issubset({0, 1, IGNORE_INDEX}))
 
+        # Deterministic fixed9 mode produces repeatable valid outputs for all 0..8 variants.
+        for n in range(9):
+            a_img, a_mask = augment_variant(img, mask, n, aug_mode="fixed9")
+            b_img, b_mask = augment_variant(img, mask, n, aug_mode="fixed9")
+            self.assertEqual(a_img.size, a_mask.size)
+            np.testing.assert_array_equal(np.asarray(a_img), np.asarray(b_img))
+            np.testing.assert_array_equal(np.asarray(a_mask), np.asarray(b_mask))
+            self.assertTrue(set(np.unique(np.asarray(a_mask)).tolist()).issubset({0, 1}))
+
     def test_rejects_non_binary_mask_and_missing_image(self):
         bad_mask = np.zeros((6, 8), dtype=np.uint8)
         bad_mask[0, 0] = 128

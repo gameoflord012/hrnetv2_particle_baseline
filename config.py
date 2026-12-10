@@ -17,6 +17,8 @@ TRAIN = {
     "batch_size": 4,
     "lr": 1e-4,
     "freeze_encoder": False,
+    "aug_mode": "random",  # "random" (stochastic) or "fixed9" (9 deterministic independent ops).
+    "eval_train_clean": False,  # Also evaluate model.eval() on unaugmented train images each epoch.
     "workers": 0,
     "max_train_batches": 0,  # 0 = all batches; positive values are for smoke tests.
     "patience": 10,  # Freeze epochs without a new best validation Particle IoU before stopping.
@@ -62,4 +64,6 @@ def parse_args(argv=None, *, gpu_check=False):
             parser.error("scheduler_factor must be between 0 and 1")
         if args.epochs == 0:
             parser.error("epochs must be greater than zero")
+        if args.aug_mode not in ("random", "fixed9"):
+            parser.error("aug_mode must be 'random' or 'fixed9'")
     return args
