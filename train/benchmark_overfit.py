@@ -116,7 +116,7 @@ def main():
     parser.add_argument("--modes", nargs="+", choices=("fixed9", "random"), default=["fixed9", "random"])
     parser.add_argument("--images", type=Path, default=TRAIN_DEFAULTS["images"])
     parser.add_argument("--masks", type=Path, default=TRAIN_DEFAULTS["masks"])
-    parser.add_argument("--out", type=Path, default=Path("runs/ablation_overfit_aug"))
+    parser.add_argument("--out", type=Path, default=Path("runs/benchmark_overfit"))
     parser.add_argument("--size", type=int, default=320)
     parser.add_argument("--batch-size", type=int, default=6)
     parser.add_argument("--epochs", type=int, default=50)
@@ -134,7 +134,7 @@ def main():
     out_root = Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
     train_script = ROOT / "train" / "train.py"
-    log_path = out_root / "ablation.log"
+    log_path = out_root / "benchmark_overfit.log"
 
     with log_path.open("a", encoding="utf-8") as main_log:
         def emit(text: str):
