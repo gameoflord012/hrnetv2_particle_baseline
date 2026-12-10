@@ -101,6 +101,14 @@ class BinaryMaskTests(unittest.TestCase):
         self.assertEqual(zi_mask.size, (40, 30))
         self.assertTrue(set(np.unique(np.asarray(zi_mask)).tolist()).issubset({0, 1}))
 
+        # Translation (shift) preserves dimensions and marks exposed edges with IGNORE_INDEX.
+        sh_img, sh_mask = random_rotate_scale(
+            img, mask, angle_range=(0.0, 0.0), scale_range=(1.0, 1.0), shift_limit=0.2
+        )
+        self.assertEqual(sh_img.size, (40, 30))
+        self.assertEqual(sh_mask.size, (40, 30))
+        self.assertTrue(set(np.unique(np.asarray(sh_mask)).tolist()).issubset({0, 1, IGNORE_INDEX}))
+
         # Repeated random augmentations stay valid.
         for _ in range(20):
             aug_img, aug_mask = augment_variant(img, mask, 1)

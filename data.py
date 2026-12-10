@@ -41,27 +41,44 @@ def resize_letterbox(img: Image.Image, mask: Image.Image, size: int):
     return out_img, out_mask
 
 
+def apply_gamma(img: Image.Image, gamma: float) -> Image.Image:
+    """Apply nonlinear gamma adjustment I' = 255 * (I / 255)^gamma via 256-entry LUT."""
+    if abs(gamma - 1.0) < 1e-3:
+        return img
+    lut = np.clip(
+        np.round(((np.arange(256, dtype=np.float32) / 255.0) ** gamma) * 255.0),
+        0,
+        255,
+    ).astype(np.uint8)
+    return Image.fromarray(cv2.LUT(np.asarray(img), lut), mode="RGB")
+
+
 def random_rotate_scale(
     img: Image.Image,
     mask: Image.Image,
     angle_range: tuple[float, float] = (-45.0, 45.0),
     scale_range: tuple[float, float] = (0.5, 2.0),
+    shift_limit: float = 0.0,
 ):
-    """Apply single-pass affine rotation + scale to avoid double interpolation.
+    """Apply single-pass affine rotation + scale + translation to avoid double interpolation.
 
     Image borders use reflection to avoid harsh artificial black edges; mask
     borders are filled with IGNORE_INDEX (255) using nearest-neighbor sampling.
     """
     angle = random.uniform(*angle_range)
     scale = random.uniform(*scale_range)
-    if abs(angle) < 1e-3 and abs(scale - 1.0) < 1e-3:
-        return img, mask
-
     img_np = np.asarray(img)
     mask_np = np.asarray(mask)
     h, w = mask_np.shape[:2]
+    tx = random.uniform(-shift_limit, shift_limit) * w if shift_limit > 0.0 else 0.0
+    ty = random.uniform(-shift_limit, shift_limit) * h if shift_limit > 0.0 else 0.0
+    if abs(angle) < 1e-3 and abs(scale - 1.0) < 1e-3 and abs(tx) < 1e-3 and abs(ty) < 1e-3:
+        return img, mask
+
     center = ((w - 1) * 0.5, (h - 1) * 0.5)
     matrix = cv2.getRotationMatrix2D(center, angle, scale)
+    matrix[0, 2] += tx
+    matrix[1, 2] += ty
 
     warped_img = cv2.warpAffine(
         img_np,
@@ -131,6 +148,8 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int, aug_mode: str =
         img = ImageEnhance.Color(img).enhance(random.uniform(0.80, 1.20))
     if random.random() < 0.8:
         img = ImageEnhance.Sharpness(img).enhance(random.uniform(0.70, 1.40))
+    if random.random() < 0.5:
+        img = apply_gamma(img, random.uniform(0.80, 1.25))
 
     # 2) Lossless 90-degree multiples + H/V flips.
     rot = random.choice((
@@ -149,14 +168,16 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int, aug_mode: str =
         img = ImageOps.flip(img)
         mask = ImageOps.flip(mask)
 
-    # 3) Single-pass affine: arbitrary angle in [-45, +45] (completing 0-360 deg)
-    #    combined with random zoom-in/zoom-out (0.5x to 2.0x).
+    # 3) Single-pass affine: arbitrary angle in [-45, +45] (completing 0-360 deg),
+    #    random zoom-in/zoom-out (0.5x to 2.0x), and random translation (±10%).
     scale_range = (0.5, 2.0) if random.random() < 0.5 else (1.0, 1.0)
+    shift_limit = 0.10 if random.random() < 0.5 else 0.0
     img, mask = random_rotate_scale(
         img,
         mask,
         angle_range=(-45.0, 45.0),
         scale_range=scale_range,
+        shift_limit=shift_limit,
     )
 
     return img, mask
