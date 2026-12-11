@@ -62,8 +62,8 @@ def random_rotate_scale(
 ):
     """Apply single-pass affine rotation + scale + translation to avoid double interpolation.
 
-    Image borders use reflection to avoid harsh artificial black edges; mask
-    borders are filled with IGNORE_INDEX (255) using nearest-neighbor sampling.
+    Exposed image borders are filled with black (0, 0, 0) matching resize_letterbox
+    (avoiding reflected ghost particles), and mask borders use IGNORE_INDEX (255).
     """
     angle = random.uniform(*angle_range)
     scale = random.uniform(*scale_range)
@@ -85,7 +85,8 @@ def random_rotate_scale(
         matrix,
         (w, h),
         flags=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_REFLECT_101,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0, 0, 0),
     )
     warped_mask = cv2.warpAffine(
         mask_np,
@@ -140,18 +141,18 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int, aug_mode: str =
         return img, mask
 
     # 1) Bidirectional photometric jitter on clean image pixels (before any border fill).
-    if random.random() < 0.8:
+    if random.random() < 0.5:
         img = ImageEnhance.Brightness(img).enhance(random.uniform(0.80, 1.20))
-    if random.random() < 0.8:
+    if random.random() < 0.5:
         img = ImageEnhance.Contrast(img).enhance(random.uniform(0.80, 1.20))
-    if random.random() < 0.8:
+    if random.random() < 0.5:
         img = ImageEnhance.Color(img).enhance(random.uniform(0.80, 1.20))
-    if random.random() < 0.8:
+    if random.random() < 0.5:
         img = ImageEnhance.Sharpness(img).enhance(random.uniform(0.70, 1.40))
     if random.random() < 0.5:
         img = apply_gamma(img, random.uniform(0.80, 1.25))
 
-    # 2) Lossless 90-degree multiples + H/V flips.
+    # 2) Lossless 90-degree multiples + H/V flips (kept 0.5 for exact 50/50 symmetry).
     rot = random.choice((
         None,
         Image.Transpose.ROTATE_90,
@@ -168,14 +169,15 @@ def augment_variant(img: Image.Image, mask: Image.Image, n: int, aug_mode: str =
         img = ImageOps.flip(img)
         mask = ImageOps.flip(mask)
 
-    # 3) Single-pass affine: arbitrary angle in [-45, +45] (completing 0-360 deg),
-    #    random zoom-in/zoom-out (0.5x to 2.0x), and random translation (±10%).
-    scale_range = (0.5, 2.0) if random.random() < 0.5 else (1.0, 1.0)
-    shift_limit = 0.10 if random.random() < 0.5 else 0.0
+    # 3) Single-pass affine: arbitrary angle in [-45, +45] (p=0.8, completing 0-360 deg),
+    #    random zoom-in/zoom-out (0.5x to 2.0x, p=0.8), and random translation (±20%, p=0.8).
+    angle_range = (-45.0, 45.0) if random.random() < 0.8 else (0.0, 0.0)
+    scale_range = (0.5, 2.0) if random.random() < 0.8 else (1.0, 1.0)
+    shift_limit = 0.20 if random.random() < 0.8 else 0.0
     img, mask = random_rotate_scale(
         img,
         mask,
-        angle_range=(-45.0, 45.0),
+        angle_range=angle_range,
         scale_range=scale_range,
         shift_limit=shift_limit,
     )
