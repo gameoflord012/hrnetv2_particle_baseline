@@ -51,24 +51,49 @@ class BaseSegModel(ABC, nn.Module):
         *,
         ignore_index: int = 255,
         max_batches: int = 0,
+        amp: bool = False,
+        grad_accum: int = 1,
+        scaler=None,
     ) -> float:
         """Run one standard gradient training epoch; non-gradient models override this hook."""
         self.train()
         if getattr(self, "_encoder_frozen", False):
             self.encoder.eval()
+        use_amp = bool(amp) and device.type == "cuda"
+        accum_steps = max(1, int(grad_accum))
+        if use_amp and scaler is None:
+            scaler = torch.amp.GradScaler("cuda", enabled=True)
         losses = []
+        total_batches = min(len(train_loader), max_batches) if max_batches else len(train_loader)
+        optimizer.zero_grad(set_to_none=True)
+        steps_in_window = 0
         for batch_i, (x, y, _) in enumerate(train_loader):
             if max_batches and batch_i >= max_batches:
                 break
             x, y = x.to(device), y.to(device)
-            optimizer.zero_grad(set_to_none=True)
-            outputs = self(x)
-            loss = self.compute_loss(outputs, y, ignore_index=ignore_index)
+            with torch.amp.autocast(device_type=device.type, enabled=use_amp):
+                outputs = self(x)
+                loss = self.compute_loss(outputs, y, ignore_index=ignore_index)
             if not torch.isfinite(loss):
                 raise ValueError("Nonfinite loss; check that training masks contain valid labeled pixels")
-            loss.backward()
-            optimizer.step()
             losses.append(loss.item())
+            window_start = batch_i - steps_in_window
+            window_size = min(accum_steps, max(1, total_batches - window_start))
+            scaled_loss = loss / window_size
+            if use_amp and scaler is not None:
+                scaler.scale(scaled_loss).backward()
+            else:
+                scaled_loss.backward()
+            steps_in_window += 1
+            is_last = (batch_i + 1) >= total_batches
+            if steps_in_window >= accum_steps or is_last:
+                if use_amp and scaler is not None:
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+                steps_in_window = 0
         return float(sum(losses) / max(1, len(losses)))
 
     def freeze_encoder(self, freeze: bool) -> None:

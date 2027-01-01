@@ -34,6 +34,13 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("runs/benchmark"))
     parser.add_argument("--size", type=int, default=320)
     parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument("--grad-accum", type=int, default=TRAIN_DEFAULTS["grad_accum"])
+    parser.add_argument(
+        "--amp",
+        action=argparse.BooleanOptionalAction,
+        default=TRAIN_DEFAULTS["amp"],
+        help="Enable CUDA automatic mixed precision (fp16) during training",
+    )
     parser.add_argument("--epochs", type=int, default=TRAIN_DEFAULTS["epochs"])
     parser.add_argument("--lr", type=float, default=TRAIN_DEFAULTS["lr"])
     parser.add_argument(
@@ -86,6 +93,8 @@ def main():
                 "--out", str(model_dir),
                 "--size", str(args.size),
                 "--batch-size", str(args.batch_size),
+                "--grad-accum", str(args.grad_accum),
+                "--amp" if args.amp else "--no-amp",
                 "--epochs", str(args.epochs),
                 "--lr", str(args.lr),
                 "--freeze-encoder" if args.freeze_encoder else "--no-freeze-encoder",

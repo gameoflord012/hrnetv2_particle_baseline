@@ -15,6 +15,8 @@ TRAIN = {
     "val_percent": 20.0,  # Validation percentage; train uses the remaining 80%.
     "epochs": 200,
     "batch_size": 4,
+    "grad_accum": 1,
+    "amp": False,
     "lr": 1e-4,
     "freeze_encoder": False,
     "aug_mode": "random",  # "random" (stochastic) or "fixed9" (9 deterministic independent ops).
@@ -49,7 +51,7 @@ def parse_args(argv=None, *, gpu_check=False):
     if not gpu_check and args.out is None:
         args.out = Path("runs") / args.model
     positive = ("size", "lr", "threads") if gpu_check else (
-        "size", "lr", "batch_size")
+        "size", "lr", "batch_size", "grad_accum")
     for name in positive:
         if not math.isfinite(getattr(args, name)) or getattr(args, name) <= 0:
             parser.error(f"{name} must be positive and finite")

@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 import torch
 from torch.utils.data import DataLoader
+from torch.utils.flop_counter import FlopCounterMode
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -147,12 +148,31 @@ def main():
     total_params, trainable_params = model.count_parameters()
     meta = MODEL_META.get(args.model, {"display_name": args.model, "family": "Segmentation Model"})
 
-    # Verify that the decoded prediction has the correct spatial shape before training.
+    # Verify output shape and directly measure inference Peak VRAM (b=1) and forward GFLOPs.
+    use_cuda = device.type == "cuda"
+    gflops = None
+    peak_vram_infer_mb = 0.0 if total_params == 0 else None
+    peak_vram_train_mb = 0.0 if total_params == 0 else None
     model.eval()
+    if use_cuda and total_params > 0:
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats(device)
     with torch.no_grad():
-        sample_out = model(torch.zeros((1, 3, args.size, args.size), device=device))
+        sample_x = torch.zeros((1, 3, args.size, args.size), device=device)
+        sample_out = model(sample_x)
         sample_pred = model.predict(sample_out)
         assert sample_pred.shape == (1, args.size, args.size), sample_pred.shape
+        if use_cuda and total_params > 0:
+            torch.cuda.synchronize(device)
+            peak_vram_infer_mb = round(torch.cuda.max_memory_allocated(device) / (1024.0 ** 2), 1)
+        if total_params > 0:
+            try:
+                with FlopCounterMode(display=False) as fc:
+                    _ = model(sample_x)
+                gflops = round(float(fc.get_total_flops()) / 1e9, 3)
+            except Exception as exc:
+                print(f"[Warn] Failed to count GFLOPs for {args.model}: {exc}")
+        del sample_x, sample_out, sample_pred
 
     # Save the run configuration and initialize best-score tracking.
     (args.out / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
@@ -175,6 +195,9 @@ def main():
         f"size={args.size} | batch={args.batch_size} | epochs={total_epochs} | patience={wait_limit}"
     )
 
+    if use_cuda and total_params > 0:
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats(device)
     train_start = time.perf_counter()
     history_path = args.out / "history.csv"
     with history_path.open("w", newline="") as f:
@@ -197,6 +220,8 @@ def main():
         ])
         trainable_weights = [w for w in model.parameters() if w.requires_grad]
         optim = torch.optim.Adam(trainable_weights, lr=args.lr) if trainable_weights else None
+        use_amp = bool(args.amp) and device.type == "cuda"
+        scaler = torch.amp.GradScaler("cuda", enabled=use_amp) if use_amp else None
         scheduler = (
             torch.optim.lr_scheduler.ReduceLROnPlateau(
                 optim,
@@ -225,6 +250,9 @@ def main():
                 optim,
                 ignore_index=IGNORE_INDEX,
                 max_batches=args.max_train_batches,
+                amp=args.amp,
+                grad_accum=args.grad_accum,
+                scaler=scaler,
             )
 
             # Evaluate the model and update the learning-rate scheduler.
@@ -311,6 +339,9 @@ def main():
 
     train_time_sec = time.perf_counter() - train_start
     avg_epoch_sec = train_time_sec / max(1, epoch_global)
+    if use_cuda and total_params > 0:
+        torch.cuda.synchronize(device)
+        peak_vram_train_mb = round(torch.cuda.max_memory_allocated(device) / (1024.0 ** 2), 1)
 
     # Write a compact summary and standalone Markdown report for this run.
     summary = {
@@ -318,6 +349,8 @@ def main():
         "display_name": meta["display_name"],
         "family": meta["family"],
         "aug_mode": args.aug_mode,
+        "amp": bool(args.amp),
+        "grad_accum": int(args.grad_accum),
         "stop_reason": stop_reason,
         "epochs_completed": epoch_global,
         "best_epoch": best_epoch,
@@ -330,6 +363,9 @@ def main():
         "final_overfit_gap": final_overfit_gap,
         "total_params": total_params,
         "trainable_params": trainable_params,
+        "gflops": gflops,
+        "peak_vram_infer_mb": peak_vram_infer_mb,
+        "peak_vram_train_mb": peak_vram_train_mb,
         "train_time_sec": round(train_time_sec, 2),
         "avg_epoch_sec": round(avg_epoch_sec, 2),
         "avg_infer_ms": round(best_infer_ms, 3) if best_infer_ms is not None else None,
@@ -341,9 +377,16 @@ def main():
     (args.out / "training_summary.json").write_text(json.dumps(summary, indent=2))
     report_path = generate_run_report(args.out)
     infer_done = f"{best_infer_ms:.1f}ms ({best_fps:.1f} FPS)" if best_infer_ms is not None and best_fps is not None else "n/a"
+    vram_done = (
+        f"{peak_vram_infer_mb:.0f}/{peak_vram_train_mb:.0f} MiB"
+        if peak_vram_infer_mb is not None and peak_vram_train_mb is not None
+        else "n/a"
+    )
+    gflops_done = f"{gflops:.2f}" if gflops is not None else "n/a"
     print(
-        f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | "
-        f"time={train_time_sec:.1f}s ({avg_epoch_sec:.1f}s/ep) | infer={infer_done} | report={report_path}"
+        f"[Done] best_epoch={best_epoch} | best_pIoU={best:.4f} | gflops={gflops_done} | "
+        f"vram(inf/tr)={vram_done} | time={train_time_sec:.1f}s ({avg_epoch_sec:.1f}s/ep) | "
+        f"infer={infer_done} | report={report_path}"
     )
 
 

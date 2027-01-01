@@ -28,7 +28,8 @@ class TrainingConfigTests(unittest.TestCase):
         for flags in (['--lr', '0'], ['--scheduler-factor', '1'],
                       ['--patience', '-1'], ['--min-delta', 'nan'],
                       ['--workers', '-1'], ['--val-percent', '0'],
-                      ['--val-percent', '100'], ['--val-percent', 'nan']):
+                      ['--val-percent', '100'], ['--val-percent', 'nan'],
+                      ['--grad-accum', '0'], ['--grad-accum', '-2']):
             with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
                     parse_args(flags)
@@ -44,6 +45,11 @@ class TrainingConfigTests(unittest.TestCase):
         self.assertEqual(parse_args(["--aug-mode", "fixed9"]).aug_mode, "fixed9")
         self.assertFalse(args.eval_train_clean)
         self.assertTrue(parse_args(["--eval-train-clean"]).eval_train_clean)
+        self.assertFalse(args.amp)
+        self.assertTrue(parse_args(["--amp"]).amp)
+        self.assertFalse(parse_args(["--no-amp"]).amp)
+        self.assertEqual(args.grad_accum, 1)
+        self.assertEqual(parse_args(["--grad-accum", "2"]).grad_accum, 2)
         self.assertEqual(args.images, Path("images"))
         self.assertEqual(args.masks, Path("images/binary_masks"))
         self.assertFalse(hasattr(args, "annotations"))

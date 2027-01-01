@@ -154,6 +154,7 @@ class KMeansClassicalSeg(BaseSegModel):
         *,
         ignore_index: int = 255,
         max_batches: int = 0,
+        **_kwargs,
     ) -> float:
         """Select 7-step classical hyperparameters strictly on train_ids (zero val leakage)."""
         images_and_gts: list[tuple[np.ndarray, np.ndarray]] = []

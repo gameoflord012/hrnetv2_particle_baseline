@@ -72,6 +72,7 @@ class OtsuClassicalSeg(BaseSegModel):
         *,
         ignore_index: int = 255,
         max_batches: int = 0,
+        **_kwargs,
     ) -> float:
         """Select Otsu blur/morphology/polarity strictly on train_ids (zero val leakage)."""
         best_cfg = None
